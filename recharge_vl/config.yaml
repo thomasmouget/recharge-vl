@@ -1,7 +1,7 @@
 name: Recharge VL
-version: "0.0.9"
+version: "0.0.10"
 slug: recharge_vl
-description: Pilote la charge de la voiture (test d'installation, aucun ordre envoyé)
+description: Prépare la charge de la voiture pour le prochain départ (mode observation, aucun ordre envoyé)
 arch:
   - amd64
   - aarch64
@@ -13,6 +13,64 @@ stage: experimental
 ingress: true
 ingress_port: 8099
 panel_icon: mdi:ev-station
-panel_title: Recharge VL
-# Accès à l'API de Home Assistant. Cette version n'y fait que de la lecture.
+panel_title: Recharge voiture
+# Visible aussi pour les membres du foyer qui ne sont pas administrateurs.
+panel_admin: false
+# Accès à l'API de Home Assistant : lecture, et notification au téléphone choisi. Aucun ordre.
 homeassistant_api: true
+# Tout est facultatif : sans rien toucher, les entités sont trouvées seules et les valeurs de départ servent.
+options:
+  entites: {}
+  reglages: {}
+schema:
+  entites:
+    etat_borne: match(^sensor\.[a-z0-9_]+$)?
+    charge_solaire: match(^select\.[a-z0-9_]+$)?
+    pause_reprise: match(^switch\.[a-z0-9_]+$)?
+    puissance: match(^sensor\.[a-z0-9_]+$)?
+    energie: match(^sensor\.[a-z0-9_]+$)?
+    courant_max: match(^number\.[a-z0-9_]+$)?
+    verrou: match(^lock\.[a-z0-9_]+$)?
+    batterie: match(^sensor\.[a-z0-9_]+$)?
+    kilometrage: match(^sensor\.[a-z0-9_]+$)?
+    branchement: match(^sensor\.[a-z0-9_]+$)?
+    etat_charge: match(^sensor\.[a-z0-9_]+$)?
+    plafond: match(^number\.[a-z0-9_]+$)?
+  reglages:
+    capacite_kwh: float?
+    rendement: float?
+    puissance_kw: float?
+    delai_demarrage_min: float?
+    marge_km: float?
+    reserve_km: float?
+    securite_min: float?
+    hc_debut: match(^\d{2}:\d{2}$)?
+    hc_fin: match(^\d{2}:\d{2}$)?
+    prix_hc: float?
+    prix_hp: float?
+    fuseau: str?
+    plafond_normal_pct: float?
+    plafond_long_trajet_pct: float?
+    trajet_habituel_km: float?
+    trajet_habituel_depart: match(^\d{2}:\d{2}$)?
+    trajet_habituel_jours:
+      - int(0,6)?
+    trajet_habituel_batterie_pct: float?
+    tolerance_borne_min: float?
+    tolerance_voiture_min: float?
+    retard_alerte_min: float?
+    garder_la_main_min: float?
+    poursuite_apres_depart_h: float?
+    alerte_delai_min: float?
+    alerte_illisible_min: float?
+    rappel_delai_min: float?
+    branchement_habituel: match(^\d{2}:\d{2}$)?
+    conso_depart: float?
+    apprentissage_journees_min: int?
+    apprentissage_journees_max: int?
+    apprentissage_age_max_jours: int?
+    apprentissage_km_min: float?
+    apprentissage_quantile: float?
+    apprentissage_tolerance_habituel: float?
+    conso_plausible_min: float?
+    conso_plausible_max: float?

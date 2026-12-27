@@ -186,6 +186,30 @@ class Actions(unittest.TestCase):
                 self.assertEqual(len(d["blocs"]), 5)
                 json.dumps(d)
 
+    def test_observation_previent_une_fois_que_la_borne_ne_suffira_pas(self):
+        d = Demo(SITUATIONS["obs"])
+        d.jusqu_a(d.t + timedelta(hours=1))
+        self.assertEqual(d.notifications, [("tel", "Il manquera ≈ 49 km demain à 7 h",
+                                            "Lancez la charge avant 21 h 09 et laissez-la tourner.")])
+
+    def test_rappel_a_l_arrivee(self):
+        d = Demo(SITUATIONS["non"])
+        d.chez_moi = False
+        d.jusqu_a(d.t + timedelta(minutes=5))
+        d.chez_moi = True
+        d.jusqu_a(d.t + timedelta(minutes=30))
+        self.assertEqual([n[1] for n in d.notifications], ["Votre trajet habituel demain ?"])
+
+    def test_borne_sur_off_sans_certitude(self):
+        e = Demo(SITUATIONS["obs_off"]).app.voir("accueil", {})
+        self.assertEqual((e["bandeau"]["couleur"], e["bandeau"]["titre"]), ("orange", "Prête pour demain 7 h, si la borne démarre"))
+        self.assertEqual(len(e["telephones"]), 1)
+
+    def test_prevision_comparee_au_reel(self):
+        d = Demo(SITUATIONS["obs_ok"])
+        d.jusqu_a(d.t.replace(hour=7, minute=5) + timedelta(days=1))
+        self.assertIn("heure du départ : 85 %, j'avais prévu 85 % avec la borne seule", [x for _, x in d.app.journal])
+
     def test_observation_n_envoie_rien(self):
         d = Demo(SITUATIONS["obs"])
         d.app.faire("relancer", {})

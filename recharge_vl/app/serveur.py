@@ -1,127 +1,86 @@
-"""Recharge VL 0.0.9 : test d'installation.
+"""Recharge VL 0.0.10 : mode observation.
 
-Le seul appel vers Home Assistant est une lecture (GET /api/config).
-Ce fichier ne contient aucun moyen d'envoyer un ordre.
+Lit la borne et la voiture dans Home Assistant, calcule, montre. Aucun ordre ne peut partir :
+`ha.py` ne sait que lire et prévenir un téléphone, et `aucun_ordre` refuse tout le reste.
 """
 
-import html
+from __future__ import annotations
+
 import json
 import os
-import urllib.request
-from datetime import datetime
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import threading
+import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-VERSION = "0.0.9"
+from application import Application
+from ha import HomeAssistant
+from parametres import Parametres
+from web import serveur_web
+
+VERSION = "0.0.10"
 PORT = 8099
-URL_CONFIG = "http://supervisor/core/api/config"
-# Seul le Supervisor (Ingress) et la machine elle-même peuvent ouvrir la page.
-ADRESSES_ADMISES = {"172.30.32.2", "127.0.0.1"}
-FICHIER_DEMARRAGES = Path("/data/demarrages.json")
+DONNEES = Path("/data")
+CADENCE_S = 30
+HISTORIQUE = timedelta(days=10)
 
 
-def noter_demarrage(fichier: Path) -> dict:
-    """Ajoute un démarrage au fichier persistant et renvoie son contenu."""
-    maintenant = datetime.now().isoformat(timespec="seconds")
+def aucun_ordre(reglage: str, _valeur: str | float | None) -> None:
+    raise PermissionError(f"mode observation : {reglage} refusé")
+
+
+def reglages(fichier: Path) -> tuple[Parametres, dict[str, str], str, bool]:
+    """Réglages de l'extension. Un réglage invalide est signalé, et les valeurs de départ servent.
+
+    Le dernier résultat dit si le trajet habituel y figure ; sinon, il se règle à l'écran.
+    """
     try:
-        donnees = json.loads(fichier.read_text(encoding="utf-8"))
-        nombre, premier = int(donnees["nombre"]), str(donnees["premier"])
-    except (OSError, ValueError, KeyError, TypeError):
-        nombre, premier = 0, maintenant
-    donnees = {"nombre": nombre + 1, "premier": premier, "dernier": maintenant}
-    provisoire = fichier.with_suffix(".tmp")
-    provisoire.write_text(json.dumps(donnees), encoding="utf-8")
-    provisoire.replace(fichier)
-    return donnees
-
-
-def lire_version_ha(url: str, jeton: str) -> str:
-    """Lit la version de Home Assistant. Lève une exception en cas d'échec."""
-    requete = urllib.request.Request(url, headers={"Authorization": f"Bearer {jeton}"})
-    with urllib.request.urlopen(requete, timeout=5) as reponse:
-        return str(json.load(reponse)["version"])
-
-
-def controles(demarrages: dict | None, url: str, jeton: str) -> list[tuple[str, bool, str]]:
-    resultat = [("Page affichée", True, f"Recharge VL {VERSION}")]
+        options = json.loads(fichier.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        options = {}
+    entites = options.get("entites") or {}
     try:
-        resultat.append(("Home Assistant joignable", True, f"Version {lire_version_ha(url, jeton)}"))
-    except Exception as erreur:  # la page doit s'afficher même si la lecture échoue
-        print(f"Lecture de Home Assistant impossible : {type(erreur).__name__}")
-        resultat.append(("Home Assistant joignable", False, "Lecture impossible, voir le journal"))
-    if demarrages is None:
-        resultat.append(("Données conservées", False, "Écriture impossible, voir le journal"))
-    elif demarrages["nombre"] == 1:
-        resultat.append(("Données conservées", True, "Écriture réussie, à confirmer après un redémarrage"))
-    else:
-        resultat.append(("Données conservées", True, f"{demarrages['nombre']} démarrages retrouvés"))
-    return resultat
+        choisis = options.get("reglages") or {}
+        return Parametres.depuis_dict(choisis), entites, "", {"trajet_habituel_km", "trajet_habituel_depart"} <= set(choisis)
+    except (ValueError, TypeError) as erreur:
+        return Parametres(), entites, f"réglages ignorés : {erreur}", False
 
 
-STYLE = """
-:root{color-scheme:light}*{box-sizing:border-box}
-body{margin:0;background:#F4F6F8;color:#0F172A;font:16px/1.45 Inter,system-ui,sans-serif}
-main{max-width:460px;margin:0 auto;padding:28px 18px}
-h1{font-size:30px;line-height:1.15;letter-spacing:-.02em;margin:6px 0 20px}
-.sur{color:#5B6474;font-weight:600;font-size:14px}
-ul{list-style:none;margin:0;padding:4px 18px;background:#fff;border-radius:20px}
-li{display:flex;gap:14px;align-items:center;padding:16px 0}li+li{border-top:1px solid #E8ECF0}
-.p{flex:none;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-weight:700}
-.ok .p{background:#BFEBD2;color:#0B5D36}.ko .p{background:#FBD5D5;color:#9B1C1C}
-b{display:block}small{color:#5B6474;font-size:14px}
-p{color:#5B6474;font-size:14px;margin:18px 4px}
-"""
+def preparer(ha: HomeAssistant, dossier: Path) -> Application:
+    p, ha.choisies, souci, habituel = reglages(dossier / "options.json")
+    adresse = ha.adresse()
+    app = Application(p, ha.lire, aucun_ordre, dossier / "donnees.json", actif=False,
+                      prevenir=lambda tel, titre, texte: ha.prevenir(tel, titre, texte, adresse),
+                      telephones=lambda: ha.telephones, erreur=lambda: ha.erreur,
+                      horloge=lambda: datetime.now(timezone.utc), habituel_regle=habituel)
+    app.journal.append((datetime.now(timezone.utc), f"démarrage de la version {VERSION}, en observation"))
+    if souci:
+        app.journal.append((datetime.now(timezone.utc), souci))
+        print(souci)
+    return app
 
 
-def page(liste: list[tuple[str, bool, str]]) -> str:
-    titre = "Installation réussie" if all(ok for _, ok, _ in liste) else "Installation incomplète"
-    lignes = "".join(
-        f'<li class="{"ok" if ok else "ko"}"><span class="p">{"✓" if ok else "!"}</span>'
-        f"<span><b>{html.escape(nom)}</b><small>{html.escape(detail)}</small></span></li>"
-        for nom, ok, detail in liste
-    )
-    return (
-        '<!doctype html><html lang="fr"><head><meta charset="utf-8">'
-        '<meta name="viewport" content="width=device-width,initial-scale=1">'
-        f"<title>Recharge VL</title><style>{STYLE}</style></head><body><main>"
-        f'<div class="sur">Test d\'installation</div><h1>{titre}</h1><ul>{lignes}</ul>'
-        "<p>Cette version n'envoie aucun ordre, ni à la borne ni à la voiture.</p>"
-        "</main></body></html>"
-    )
-
-
-class Gestionnaire(BaseHTTPRequestHandler):
-    demarrages: dict | None = None
-    url = URL_CONFIG
-    jeton = ""
-
-    def do_GET(self) -> None:
-        if self.client_address[0] not in ADRESSES_ADMISES:
-            self.send_error(403)
-            return
-        if self.path.split("?")[0] != "/":
-            self.send_error(404)
-            return
-        corps = page(controles(self.demarrages, self.url, self.jeton)).encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
-        self.send_header("Content-Length", str(len(corps)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(corps)
-
-    def log_message(self, *_args) -> None:
-        """Pas de ligne de journal à chaque affichage."""
+def tourner(app: Application, ha: HomeAssistant, arret: threading.Event, cadence: float = CADENCE_S) -> None:
+    """Un passage toutes les 30 s. Une erreur est notée et n'arrête rien."""
+    remonte = bool(app.releves)
+    while not arret.is_set():
+        try:
+            app.passer(datetime.now(timezone.utc))
+            if not remonte and ha.trouvees.keys() >= {"kilometrage", "batterie", "branchement"}:
+                remonte = True  # une seule tentative : l'apprentissage continue sans
+                app.reprendre_historique(ha.historique(datetime.now(timezone.utc) - HISTORIQUE))
+        except Exception as erreur:  # noqa: BLE001
+            print(f"Passage interrompu : {type(erreur).__name__} {erreur}")
+        arret.wait(cadence)
 
 
 def main() -> None:
-    Gestionnaire.jeton = os.environ.get("SUPERVISOR_TOKEN", "")
-    try:
-        Gestionnaire.demarrages = noter_demarrage(FICHIER_DEMARRAGES)
-    except OSError as erreur:
-        print(f"Écriture des données impossible : {erreur}")
-    print(f"Recharge VL {VERSION} démarrée, lecture seule, aucun ordre envoyé.")
-    ThreadingHTTPServer(("0.0.0.0", PORT), Gestionnaire).serve_forever()
+    ha = HomeAssistant(os.environ.get("SUPERVISOR_TOKEN", ""))
+    app = preparer(ha, DONNEES)
+    threading.Thread(target=tourner, args=(app, ha, threading.Event()), daemon=True).start()
+    print(f"Recharge VL {VERSION} démarrée en observation, aucun ordre envoyé.")
+    time.sleep(1)
+    serveur_web(app, PORT).serve_forever()
 
 
 if __name__ == "__main__":

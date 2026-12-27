@@ -1,0 +1,133 @@
+"""Lecture de Home Assistant. Aucun moyen d'envoyer un ordre à la borne ou à la voiture.
+
+Trois appels seulement, tous écrits ici :
+- le rendu d'un modèle fixe, qui lit les états (l'API directe donne une heure de lecture périmée
+  quand la valeur ne change pas, voir home-assistant/core#181392) ;
+- l'historique, une fois, pour apprendre la consommation ;
+- une notification vers un téléphone.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import urllib.request
+from datetime import datetime, timezone
+from urllib.parse import quote, urlencode
+
+from consommation import Releve
+from lecture import Lecture
+
+RACINE = "http://supervisor"
+DELAI_S = 10
+MODELE = """{%- set ns = namespace(l=[]) -%}
+{%- for groupe in ['wallbox', 'renault', 'mobile_app'] -%}
+{%- for e in integration_entities(groupe) if states[e] and (groupe != 'mobile_app' or e.startswith('device_tracker.')) -%}
+{%- set ns.l = ns.l + [[groupe, e, states[e].state, as_timestamp(states[e].last_reported), states[e].name]] -%}
+{%- endfor -%}{%- endfor -%}
+{{ ns.l | to_json }}"""
+# Fin du nom de chaque entité, telle que Home Assistant la crée en français.
+ENTITES = {
+    "etat_borne": ("wallbox", "sensor", "description_de_l_etat"),
+    "charge_solaire": ("wallbox", "select", "charge_solaire"),
+    "pause_reprise": ("wallbox", "switch", "pause_reprise"),
+    "puissance": ("wallbox", "sensor", "puissance_de_charge"),
+    "energie": ("wallbox", "sensor", "energie_ajoutee"),
+    "courant_max": ("wallbox", "number", "courant_de_charge_maximal"),
+    "verrou": ("wallbox", "lock", "verrou"),
+    "batterie": ("renault", "sensor", "batterie"),
+    "kilometrage": ("renault", "sensor", "kilometrage"),
+    "branchement": ("renault", "sensor", "etat_du_branchement"),
+    "etat_charge": ("renault", "sensor", "etat_de_charge"),
+    "plafond": ("renault", "number", "niveau_de_charge_cible"),
+}
+NECESSAIRES = ("etat_borne", "charge_solaire", "energie", "batterie", "plafond")
+NOMBRES = {"puissance", "energie", "courant_max", "batterie", "kilometrage", "plafond"}
+ABSENT = {"unavailable", "unknown", "", "None"}
+BRANCHEE = {"plugged": True, "plugged_waiting_for_charge": True, "unplugged": False}
+
+
+class HomeAssistant:
+    def __init__(self, jeton: str, entites: dict[str, str] | None = None, racine: str = RACINE):
+        self.jeton, self.racine = jeton, racine
+        self.choisies = {k: v for k, v in (entites or {}).items() if k in ENTITES and v}
+        self.erreur = "Home Assistant n'a pas encore répondu"
+        self.trouvees: dict[str, str] = {}
+        self.telephones: dict[str, tuple[str, bool | None]] = {}  # nom technique : (nom affiché, à la maison)
+
+    def _appeler(self, chemin: str, corps: dict | None = None):
+        requete = urllib.request.Request(
+            self.racine + chemin, data=None if corps is None else json.dumps(corps).encode(),
+            headers={"Authorization": f"Bearer {self.jeton}", "Content-Type": "application/json"})
+        with urllib.request.urlopen(requete, timeout=DELAI_S) as reponse:
+            return json.load(reponse)
+
+    def lire(self) -> dict[str, Lecture]:
+        """Les valeurs du moment. Vide si Home Assistant ne répond pas ; `erreur` dit pourquoi."""
+        try:
+            etats = self._appeler("/core/api/template", {"template": MODELE})
+            lus = {e: (groupe, etat, float(lu), nom) for groupe, e, etat, lu, nom in etats}
+        except Exception as erreur:  # noqa: BLE001 : une lecture ratée n'arrête pas l'application
+            self.erreur = f"Home Assistant ne répond pas ({type(erreur).__name__})"
+            return {}
+        self.trouvees = {cle: e for cle in ENTITES if (e := self._trouver(cle, lus))}
+        manquantes = [ENTITES[c][2] for c in NECESSAIRES if c not in self.trouvees]
+        self.erreur = f"Introuvable dans Home Assistant : {', '.join(manquantes)}" if manquantes else ""
+        self.telephones = {e.partition(".")[2]: (nom, None if etat in ABSENT else etat == "home")
+                           for e, (groupe, etat, _, nom) in lus.items() if groupe == "mobile_app"}
+        return {cle: Lecture(self._valeur(cle, lus[e][1]), datetime.fromtimestamp(lus[e][2], timezone.utc))
+                for cle, e in self.trouvees.items()}
+
+    def _trouver(self, cle: str, lus: dict) -> str | None:
+        if cle in self.choisies:
+            return self.choisies[cle] if self.choisies[cle] in lus else None
+        groupe, domaine, fin = ENTITES[cle]
+        possibles = [e for e, x in lus.items() if x[0] == groupe and e.startswith(domaine + ".") and e.endswith("_" + fin)]
+        return min(possibles, key=lambda e: (len(e), e), default=None)  # « …_batterie » avant « …_de_la_batterie »
+
+    @staticmethod
+    def _valeur(cle: str, etat: str) -> str | float | None:
+        if etat in ABSENT:
+            return None
+        if cle not in NOMBRES:
+            return etat
+        try:
+            return float(etat)
+        except ValueError:
+            return None
+
+    def historique(self, debut: datetime) -> list[Releve]:
+        """Kilométrage, niveau et branchement passés, pour apprendre la consommation."""
+        cles = {self.trouvees[c]: c for c in ("kilometrage", "batterie", "branchement")}
+        question = urlencode({"filter_entity_id": ",".join(cles), "end_time": datetime.now(timezone.utc).isoformat()})
+        series = self._appeler(f"/core/api/history/period/{quote(debut.isoformat())}?{question}&minimal_response&no_attributes")
+        releves = []
+        for serie in series:
+            cle = cles.get(serie[0].get("entity_id")) if serie else None
+            for point in serie if cle else ():
+                r = releve(datetime.fromisoformat(point["last_changed"]), **{cle: self._valeur(cle, point["state"])})
+                if r:
+                    releves.append(r)
+        return sorted(releves, key=lambda r: r.instant)
+
+    def adresse(self) -> str:
+        """Page de l'extension dans Home Assistant, pour l'ouvrir depuis une notification."""
+        try:
+            return "/" + self._appeler("/addons/self/info")["data"]["slug"]
+        except Exception:  # noqa: BLE001 : la notification part sans lien
+            return ""
+
+    def prevenir(self, telephone: str, titre: str, texte: str, adresse: str) -> None:
+        """Notification, affichée même téléphone en veille. Lève une exception en cas d'échec."""
+        if not re.fullmatch(r"[a-z0-9_]+", telephone):
+            raise ValueError("téléphone inconnu")
+        donnees = {"tag": "recharge", "ttl": 0, "priority": "high"}
+        if adresse:
+            donnees |= {"clickAction": adresse, "url": adresse}
+        self._appeler(f"/core/api/services/notify/mobile_app_{telephone}",
+                      {"title": titre, "message": texte, "data": donnees})
+
+
+def releve(instant: datetime, kilometrage=None, batterie=None, branchement=None) -> Releve | None:
+    r = Releve(instant, kilometrage, batterie, BRANCHEE.get(branchement))
+    return None if (r.km, r.niveau, r.branchee) == (None, None, None) else r

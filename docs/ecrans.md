@@ -37,7 +37,3 @@ Lecture seule : décision, connexions, plan, valeurs lues, consommation retenue,
 - Demandé par l'utilisateur : pas de pavé d'avance, couleurs pleines, onglet Trajets, trajet du lendemain à confirmer.
 - Conséquence : les légendes sous la frise et le lien « actualiser » ont disparu. La page se met à jour seule toutes les 15 secondes et affiche l'heure de la dernière mise à jour.
 - La capture 15 affiche « Garanti » alors que la borne est en pause ; le cahier des charges l'interdit et il est suivi.
-
-## Pas encore fait
-
-Lecture de la vraie borne et de la vraie voiture, envoi des notifications, enregistrement des trajets sur le mini PC et remplacement de la page de contrôle : étape 6.

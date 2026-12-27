@@ -21,6 +21,7 @@ class Situation:
     debut: datetime = SOIR
     branchee: bool = True
     actif: bool = True
+    telephone: bool = True
     maison: dict = field(default_factory=dict)
     pannes: list = field(default_factory=list)
     preparer: Callable[[Application], None] = lambda _a: None
@@ -37,7 +38,10 @@ class Demo:
             self.maison.brancher()
             self.maison.relever_borne()
         self.notifications: list = []
-        self.app = Application(P, self.maison.lire, self.maison.ordonner, fichier, s.actif, self.notifications.append)
+        self.chez_moi: bool | None = None
+        self.app = Application(P, self.maison.lire, self.maison.ordonner, fichier, s.actif,
+                               lambda *n: self.notifications.append(n), lambda: {"tel": ("Mon téléphone", self.chez_moi)})
+        self.app.telephone = "tel" if s.telephone else None
         s.preparer(self.app)
         self.t, self.gestes = s.debut, list(s.gestes)
         self.app.passer(self.t)
@@ -77,6 +81,8 @@ SITUATIONS = {
     "muette": Situation("Niveau inconnu", 40, A19H30, pannes=[(Panne.COUPURE_VOITURE, h(14, 18), MATIN)]),
     "obs": Situation("Observation", 10, A19H30, h(14, 19, 25), actif=False),
     "obs_ok": Situation("Observation, tout va bien", 45, A19H30, actif=False),
+    "obs_off": Situation("Observation, borne sur « off »", 45, A19H30, actif=False, telephone=False,
+                         maison={"solaire": "off", "off_attend_heures_creuses": True}),
     "semaine": Situation("Semaine planifiée", 45, A19H30, preparer=semaine),
     "voyage": Situation("En voyage", 45, h(18, 20), h(17, 20), branchee=False, preparer=semaine),
     "pause": Situation("Pause posée dans l'app", 25, h(14, 20, 30), preparer=demain(Type.AUTRE, 260, time(7)),

@@ -7,8 +7,9 @@ const t = (x) => esc(x).replace(/(\d) (?=(h|km|kWh|min)\b|%|€)/g, "$1\u00a0").
   .replace(/(^| )([≈≤àÀ]) (?=[≈\d])/g, "$1$2\u00a0").replace(/ ([:?])/g, "\u00a0$1");
 const phrase = ([gras, suite]) => `${gras ? `<b>${t(gras)}</b> ` : ""}${t(suite)}`;
 const RAFRAICHIR = 15000;
+const SAISIES = ["edition", "niveau", "habituel"];  // ne pas redessiner pendant une saisie
 
-let vue = "charge", accueil = null, semaine = null, debut = "", nuit = "", edition = null, numero = 0;
+let vue = "charge", accueil = null, semaine = null, debut = "", nuit = "", edition = null, habituel = null, numero = 0;
 
 // Sombre par défaut ; le choix est gardé sur ce téléphone.
 const THEME = "recharge-vl-theme";
@@ -81,14 +82,24 @@ function trajet(c) {
     <button class="second" data-vue="${c.etat === "voyage" ? "trajets" : "demain"}">${c.etat === "aucun" ? "Ajouter un trajet" : "Modifier"}</button></section>`;
 }
 
+const ARegler = () => `<section class="carte"><h2>Votre trajet habituel</h2><p>Pas encore réglé : aucun trajet n'est supposé d'avance.</p>
+  <button class="principal" data-vue="habituel">Le régler</button></section>`;
+
+function prevenir(liste) {
+  const bouton = (cle, nom, choisi) => `<button data-telephone="${esc(cle)}" aria-pressed="${choisi}">${esc(nom)}</button>`;
+  return `<section class="carte"><h2>Quel téléphone prévenir ?</h2><p>Voiture non branchée à l'arrivée, ou charge à vérifier, même la nuit.</p>
+    <div class="choix telephones">${liste.map((x) => bouton(x.cle, x.nom, x.choisi)).join("")}${bouton("", "Aucun", vue === "diagnostic" && !liste.some((x) => x.choisi))}</div>
+    ${liste.some((x) => x.choisi) ? '<button class="second" data-action="essai">Envoyer un essai</button>' : ""}</section>`;
+}
+
 function dessinerCharge() {
   const e = accueil;
-  if (!e || e.attente) return '<p class="note haut">Lecture de la borne et de la voiture…</p>';
+  if (!e || e.attente) return `<p class="note haut">${t(e?.attente || "Lecture de la borne et de la voiture…")}</p>`;
   return bandeau(e.bandeau, e.pilotage)
     + `<div class="paves">${e.paves.map((p) => `<div class="pave ${p.couleur}">${t(p.libelle)}<b>${t(p.valeur)}</b></div>`).join("")}</div>`
     + (e.relancer ? '<button class="principal" data-action="relancer">Relancer la charge maintenant</button>' : "")
     + (e.niveau_inconnu ? '<button class="principal" data-vue="niveau">Saisir le niveau</button>' : "")
-    + anneau(e.anneau) + frise(e.frise) + trajet(e.trajet)
+    + (e.habituel_a_regler ? ARegler() : "") + anneau(e.anneau) + frise(e.frise) + trajet(e.trajet) + (e.telephones.length ? prevenir(e.telephones) : "")
     + `<div class="liens">${e.niveau_inconnu ? "" : '<button data-vue="niveau">Saisir le niveau</button>'}<button data-vue="diagnostic">Diagnostic</button><a href="${esc(e.secours)}" target="_top">Commandes manuelles</a><button data-action="theme">${estClair() ? "Mode sombre" : "Mode clair"}</button></div>
       <p class="note jour-lu">À ${t(`jour à ${e.a_jour}`)}</p>`;
 }
@@ -103,6 +114,7 @@ function dessinerTrajets() {
     <section class="carte jours">${s.jours.map(ligne).join("")}</section>
     <button class="principal" data-action="ajouter">Ajouter un trajet</button>
     ${s.a_confirmer ? '<button class="second" data-action="semaine">Tout est bon pour cette semaine</button>' : '<p class="note" style="text-align:center"><b class="marque">Semaine confirmée</b> : plus de question le soir.</p>'}
+    <div class="liens"><button data-vue="habituel">Mon trajet habituel</button></div>
     <p class="note">Touchez un jour pour le changer. À droite, la charge prévue la nuit d'avant : verte si la nuit suffit, orange s'il y a quelque chose à prévoir.</p>`;
 }
 
@@ -126,7 +138,7 @@ function dessinerEdition() {
     <div class="choix"><button data-reste="" aria-pressed="${!e.retour}">Retour le jour même</button><button data-reste="1" aria-pressed="${!!e.retour}">Je reste sur place</button></div>
     ${e.retour ? `<label>Jour du retour à la maison<input type="date" id="retour" min="${lendemain(e.jour)}" value="${e.retour}"></label>` : ""}${reglages}`;
   return `<div class="haut"><h1>${t(e.titre)}</h1></div>
-    <div class="choix">${bouton("habituel", "Habituel")}${bouton("autre", "Autre trajet")}${bouton("aucun", "Pas de trajet")}</div>
+    <div class="choix">${semaine.habituel_regle ? bouton("habituel", "Habituel") : ""}${bouton("autre", "Autre trajet")}${bouton("aucun", "Pas de trajet")}</div>
     <section class="carte champs"><label>Jour du départ<input type="date" id="jour" min="${semaine.aujourdhui}" value="${e.jour}"></label>${autre}</section>${verdict}${fin}`;
 }
 
@@ -137,7 +149,7 @@ function lireEdition() {
     edition.retour = lendemain(edition.jour);
     if ($("#retour")) $("#retour").value = edition.retour;
   }
-  if (edition.court) edition.type = edition.km === edition.habituel.km && edition.depart === edition.habituel.depart ? "habituel" : "autre";
+  if (edition.court) edition.type = !accueil.habituel_a_regler && edition.km === edition.habituel.km && edition.depart === edition.habituel.depart ? "habituel" : "autre";
   if ($("#km")) { $("#km-lu").innerHTML = t(`${edition.km} km`); $("#depart-lu").innerHTML = t(direHeure(edition.depart)); }
 }
 
@@ -165,6 +177,19 @@ function editer(valeurs) {
   montrer("edition");
 }
 
+const JOURS = ["lun.", "mar.", "mer.", "jeu.", "ven.", "sam.", "dim."];
+function dessinerHabituel() {
+  const h = habituel;
+  const heure = (cle, nom) => `<label>${nom}<input type="time" id="${cle}" step="900" value="${h.regle ? h[cle] : ""}"></label>`;
+  return `<div class="haut"><h1>Mon trajet habituel</h1><p class="note">Prévu d'avance les jours choisis. Il reste modifiable jour par jour.</p></div>
+    <section class="carte champs"><label>Kilomètres, aller et retour<input id="hkm" inputmode="numeric" value="${h.regle ? h.km : ""}" autocomplete="off"></label>
+    <label>Batterie utilisée pour ce trajet, en %<input id="hpct" inputmode="numeric" value="${h.regle ? h.batterie : ""}" autocomplete="off"></label>
+    ${heure("depart", "Heure de départ")}
+    <div class="choix semaine-jours" role="group" aria-label="Jours">${JOURS.map((j, i) => `<button data-hjour="${i}" aria-pressed="${h.jours.includes(i)}">${j}</button>`).join("")}</div>
+    ${heure("branchement", "Branchée d'habitude au plus tard à")}</section>
+    <p id="refus" class="erreur note" role="alert" hidden></p><button class="principal" data-action="habituel">Enregistrer</button><button class="second" data-retour>Retour</button>`;
+}
+
 // --- Niveau et diagnostic ---------------------------------------------------------------
 const dessinerNiveau = () => `<div class="haut"><h1>Niveau de la voiture</h1><p class="note">À saisir si la voiture ne répond plus. Tant que le niveau est inconnu, je compte comme si elle était vide.</p></div>
   <section class="carte champs"><label>Pourcentage affiché au tableau de bord<input id="niveau" inputmode="numeric" placeholder="45" autocomplete="off"></label>
@@ -172,21 +197,26 @@ const dessinerNiveau = () => `<div class="haut"><h1>Niveau de la voiture</h1><p 
 
 function dessinerDiagnostic(d) {
   const bloc = ([titre, lignes]) => `<section class="carte"><h2>${t(titre)}</h2>${lignes.map(([a, b]) => `<div class="ligne"><span>${t(a)}</span><b>${t(b)}</b></div>`).join("")}</section>`;
-  return `<div class="haut"><h1>Diagnostic</h1><p class="note">Lecture seule.</p></div>${d.blocs.map(bloc).join("")}
-    <section class="carte"><h2>Journal</h2><div class="nuits" role="group" aria-label="Nuit">${d.nuits.map((n) => `<button data-nuit="${n.jour}" aria-pressed="${n.jour === d.nuit}">${esc(n.texte)}</button>`).join("")}</div>
+  return `<div class="haut"><h1>Diagnostic</h1><p class="note">Lecture seule.</p>${d.erreur ? `<p class="erreur">${t(d.erreur)}</p>` : ""}</div>${d.blocs.map(bloc).join("")}
+    ${d.telephones.length ? prevenir(d.telephones) : ""}<section class="carte"><h2>Journal</h2><div class="nuits" role="group" aria-label="Nuit">${d.nuits.map((n) => `<button data-nuit="${n.jour}" aria-pressed="${n.jour === d.nuit}">${esc(n.texte)}</button>`).join("")}</div>
     ${d.journal.map(([h, x]) => `<div class="trace"><time>${t(h)}</time><span>${t(x)}</span></div>`).join("") || "<p>Rien cette nuit-là.</p>"}</section>
     <button class="second" data-retour>Retour</button>`;
 }
 
 // --- Passer d'un écran à l'autre -----------------------------------------------------------
 async function charger() {
+  if (vue === "habituel" && !habituel) habituel = await appeler("habituel");
   if (vue === "charge") accueil = await appeler("accueil");
-  if (vue === "trajets") semaine = await appeler(`semaine?debut=${debut}`);
+  if (vue === "trajets") {
+    const lu = await appeler(`semaine?debut=${debut}`);
+    if (lu.attente) throw new Error(lu.attente);
+    semaine = lu;
+  }
 }
 
 async function montrer(nouvelle) {
   vue = nouvelle;
-  const trajets = vue === "trajets" || vue === "edition" && !edition.court;
+  const trajets = ["trajets", "habituel"].includes(vue) || vue === "edition" && !edition.court;
   document.querySelectorAll("#onglets button").forEach((b) => {
     b.toggleAttribute("aria-current", (b.dataset.vue === "trajets") === trajets);
   });
@@ -200,11 +230,14 @@ async function rafraichir(force) {
   let html;
   try {
     let diagnostic;
-    if (vue === "diagnostic") diagnostic = await appeler(`diagnostic?nuit=${nuit}`);
+    if (vue === "diagnostic") {
+      diagnostic = await appeler(`diagnostic?nuit=${nuit}`);
+      if (diagnostic.attente) throw new Error(diagnostic.attente);
+    }
     else await charger();
     if (mienne !== vue) return;
     couper("");
-    html = {charge: dessinerCharge, trajets: dessinerTrajets, edition: dessinerEdition, niveau: dessinerNiveau,
+    html = {charge: dessinerCharge, trajets: dessinerTrajets, edition: dessinerEdition, niveau: dessinerNiveau, habituel: dessinerHabituel,
       diagnostic: () => dessinerDiagnostic(diagnostic)}[vue]();
   } catch (x) {
     // Ne jamais laisser croire qu'un ancien écran est à jour.
@@ -228,6 +261,12 @@ function refuser(x) {
 }
 
 const ACTIONS = {
+  async habituel() {
+    await appeler("habituel", {km: $("#hkm").value, batterie: $("#hpct").value, depart: $("#depart").value,
+      branchement: $("#branchement").value, jours: habituel.jours});
+    await montrer("charge");
+  },
+  async essai() { await appeler("essai", {}); await rafraichir(true); },
   async theme() { theme(estClair() ? "sombre" : "clair"); await rafraichir(true); },
   async oui() { await appeler("confirmer", {jour: accueil.trajet.jour}); await montrer("charge"); },
   async aucun() {
@@ -257,6 +296,12 @@ document.addEventListener("click", async (evenement) => {
     b.disabled = true;
     try { await ACTIONS[d.action](); } catch (x) { refuser(x); }
     b.disabled = false;
+  } else if (d.hjour) {
+    const j = +d.hjour, choisi = habituel.jours.includes(j);
+    habituel.jours = choisi ? habituel.jours.filter((x) => x !== j) : [...habituel.jours, j];
+    b.setAttribute("aria-pressed", !choisi);
+  } else if (d.telephone !== undefined) {
+    try { await appeler("telephone", {telephone: d.telephone}); await rafraichir(true); } catch (x) { refuser(x); }
   } else if (d.vue === "demain") {
     const c = accueil.trajet;
     editer({court: true, titre: c.editer, jour: c.jour, ancien: c.jour, km: c.km, depart: c.depart, nom: c.libelle,
@@ -264,6 +309,7 @@ document.addEventListener("click", async (evenement) => {
   } else if (d.vue) {
     if (d.vue === "trajets") debut = "";
     nuit = "";
+    habituel = null;
     montrer(d.vue);
   } else if (d.retour !== undefined) montrer(vue === "edition" ? edition.retourA : "charge");
   else if (d.semaine) { debut = d.semaine; montrer("trajets"); }
@@ -280,6 +326,6 @@ document.addEventListener("click", async (evenement) => {
   }
 });
 document.addEventListener("input", () => { if (vue === "edition") { lireEdition(); apercevoir(); } });
-document.addEventListener("visibilitychange", () => { if (!document.hidden && vue !== "edition" && vue !== "niveau") rafraichir(); });
-setInterval(() => { if (!document.hidden && !["edition", "niveau"].includes(vue)) rafraichir(); }, RAFRAICHIR);
+document.addEventListener("visibilitychange", () => { if (!document.hidden && !SAISIES.includes(vue)) rafraichir(); });
+setInterval(() => { if (!document.hidden && !SAISIES.includes(vue)) rafraichir(); }, RAFRAICHIR);
 montrer("charge");

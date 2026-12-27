@@ -1,5 +1,13 @@
 # Historique
 
+## 0.0.10
+
+- Mode observation sur la vraie maison : la borne et la voiture sont lues dans Home Assistant toutes les 30 secondes, et les vrais écrans remplacent la page de contrôle. Aucun ordre ne peut partir.
+- Notifications vers le téléphone choisi à l'écran : voiture non branchée à l'arrivée, charge en panne, ou borne seule insuffisante.
+- Trajet habituel réglé à l'écran, plus aucun horaire supposé.
+- Consommation apprise sur les trajets réels, en commençant par l'historique de Home Assistant.
+- Le journal compare à chaque départ le niveau prévu et le niveau réel.
+
 ## 0.0.9
 
 - Écrans sombres par défaut, avec un bouton « Mode clair » en bas de l'écran Charge. Le choix est gardé sur chaque appareil.

@@ -28,10 +28,28 @@ class Depot(unittest.TestCase):
         self.assertIn(f"## {config}", TEXTES[RACINE / "recharge_vl/CHANGELOG.md"])
 
     def test_aucun_ordre_possible(self):
-        code = TEXTES[RACINE / "recharge_vl/app/serveur.py"]
-        code += "".join(TEXTES[RACINE / f"recharge_vl/app/{m}.py"] for m in ("parametres", "consommation", "plan", "lecture", "trajets", "pilote", "ecran", "application"))
-        for mot in ("POST", "/services", "call_service", "websocket", "data="):
-            self.assertNotIn(mot, code)
+        """Seul ha.py parle à Home Assistant, et ne connaît qu'un service : prévenir un téléphone."""
+        for f in (RACINE / "recharge_vl/app").glob("*.py"):
+            for mot in ("call_service", "websocket", "/services", "urllib.request", "http.client", "socket", "subprocess"):
+                if f.name != "ha.py":
+                    self.assertNotIn(mot, TEXTES[f], f.name)
+        ha = TEXTES[RACINE / "recharge_vl/app/ha.py"]
+        self.assertEqual(re.findall(r"/services/[\w/]*", ha), ["/services/notify/mobile_app_"])
+        self.assertEqual(sorted(set(re.findall(r"/(?:core|addons)/[\w/]+", ha))),
+                         ["/addons/self/info", "/core/api/history/period/", "/core/api/services/notify/mobile_app_", "/core/api/template"])
+        serveur = TEXTES[RACINE / "recharge_vl/app/serveur.py"]
+        self.assertIn("actif=False", serveur)
+        self.assertNotIn("actif=True", serveur + TEXTES[RACINE / "recharge_vl/app/web.py"])
+
+    def test_reglages_proposes(self):
+        """Chaque réglage de l'extension existe dans le code, et inversement."""
+        config = TEXTES[RACINE / "recharge_vl/config.yaml"].split("schema:")[1]
+        entites, reglages = config.split("  reglages:")
+        lus = lambda x: set(re.findall(r"^    (\w+):", x, re.M))
+        code = TEXTES[RACINE / "recharge_vl/app/parametres.py"].split("def __post_init__")[0]
+        champs = set(re.findall(r"^    (\w+): (?!tuple)", code, re.M)) | {"trajet_habituel_jours"}
+        self.assertEqual(lus(reglages), champs)
+        self.assertEqual(lus(entites), set(re.findall(r'^    "(\w+)": \("(?:wallbox|renault)', TEXTES[RACINE / "recharge_vl/app/ha.py"], re.M)))
 
     def test_la_simulation_ne_touche_pas_au_reseau(self):
         for f in (RACINE / "simulation").glob("*.py"):

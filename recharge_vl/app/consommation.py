@@ -73,7 +73,8 @@ def journees(releves: list[Releve], p: Parametres) -> list[Journee]:
 
 
 def est_habituelle(j: Journee, p: Parametres) -> bool:
-    return abs(j.km - p.trajet_habituel_km) <= p.apprentissage_tolerance_habituel * p.trajet_habituel_km
+    """Faux sans jour habituel : la distance d'exemple ne doit alors rien classer."""
+    return bool(p.trajet_habituel_jours) and abs(j.km - p.trajet_habituel_km) <= p.apprentissage_tolerance_habituel * p.trajet_habituel_km
 
 
 def _quantile(valeurs: list[float], q: float) -> float:

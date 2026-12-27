@@ -41,8 +41,8 @@ def kwh(v: float) -> str:
 
 
 class Ecran:
-    def __init__(self, pilote: Pilote, d: Decision, t: datetime, p: Parametres):
-        self.pilote, self.d, self.p = pilote, d, p
+    def __init__(self, pilote: Pilote, d: Decision, t: datetime, p: Parametres, rappels: bool = True):
+        self.pilote, self.d, self.p, self.rappels = pilote, d, p, rappels
         self.t = t.astimezone(p.tz)
         self.plan, self.trajet, self.etat = d.plan, d.trajet, d.vue.etat
         self.lecteur = pilote.lecteur
@@ -52,7 +52,9 @@ class Ecran:
         fin_hc = heures_creuses(t, t + timedelta(days=2), p)[0][1].astimezone(p.tz)
         self.horizon = self.depart if self.depart and not self.passe else fin_hc
         self.inconnu = self.etat.niveau is None
-        self.libre = self.en_charge and pilote.geste_utilisateur
+        # Sur « off », une charge en cours continue sans attendre les heures creuses.
+        self.sur_off = pilote._solaire == "off"
+        self.libre = self.en_charge and (pilote.geste_utilisateur or self.sur_off and not pilote.actif)
         self.voyage = self.t.date() if pilote.agenda.absent(t) else None
         self.seule: tuple[tuple[Creneau, ...], float] = borne_seule(
             self.etat, self.horizon, self._plafond(), p, self.libre)
@@ -108,6 +110,12 @@ class Ecran:
         """En observation : la borne seule n'atteindra pas la cible."""
         return self.observe and self.etat.branchee and self.du and self.seule[1] < self.plan.cible_pct - 0.5
 
+    @property
+    def incertain(self) -> bool:
+        """Jamais observé : une borne laissée sur « off » attend-elle les heures creuses ?"""
+        return self.observe and self.etat.branchee and self.sur_off and not self.en_charge and self.du \
+            and not self.perdu_seule and self.etat.borne == Borne.OK and self.lecteur.etat_borne != PLEINE
+
     # --- Bandeau --------------------------------------------------------------------
 
     def couleur(self) -> str:
@@ -116,7 +124,7 @@ class Ecran:
         if self.observe and self.etat.branchee and self.d.couleur == Couleur.ROUGE and not self.du \
                 and self.etat.borne == Borne.OK:
             return VERT
-        return str(self.d.couleur)
+        return ORANGE if self.incertain and self.d.couleur == Couleur.VERT else str(self.d.couleur)
 
     def _ligne(self) -> tuple[str, str]:
         d, plan, borne = self.d, self.plan, self.lecteur.etat_borne
@@ -125,8 +133,10 @@ class Ecran:
             return "En voyage", "ni charge ni rappel"
         if self.observe:
             return "Mode observation", "aucun ordre envoyé"
+        if not self.etat.branchee and self.etat.borne == Borne.ILLISIBLE:
+            return f"Je ne lis plus la borne depuis {self.heure(self.lecteur.borne_lue_a)}", "voiture alors débranchée"
         if not self.etat.branchee:
-            return "Voiture non branchée", "rappel à votre arrivée" if self.trajet else ""
+            return "Voiture non branchée", "rappel à votre arrivée" if self.trajet and self.rappels else ""
         if self.etat.borne == Borne.ILLISIBLE:
             lue = self.lecteur.borne_lue_a
             return (f"Je ne lis plus la borne depuis {self.heure(lue)}" if lue else "Je ne lis pas la borne"), ""
@@ -178,6 +188,8 @@ class Ecran:
             return f"Prête pour {dep}, si la charge {suite}"
         if self.perdu_seule:
             return f"Il manquera ≈ {self.manque(self.seule[1])} km {dep.replace('demain ', 'demain à ') if 'demain' in dep else 'à ' + dep}"
+        if self.incertain and v != Verdict.IMPOSSIBLE:
+            return f"Prête pour {dep}, si la borne démarre"
         if self.lecteur.etat_borne == PAUSE and self.du:
             return f"Prête pour {dep}, si la charge reprend"
         if v == Verdict.PLAFOND:
@@ -448,11 +460,19 @@ class Ecran:
             r.append(["", f"Il manque {round(plan.km_manquants)} km sur les {self.p.marge_km:.0f} de marge."])
         if plan.verdict == Verdict.RECHARGE_EN_ROUTE:
             r.append(["", f"Il manquera ≈ {round(plan.km_manquants - self.p.marge_km)} km, plus la marge."])
-        if plan.plafond_voulu > self.p.plafond_normal_pct and self.trajet:
+        if self.observe:
+            if plan.plafond_a_changer:
+                r.append(["Plafond de la voiture :", f"je le mettrais à {pourcent(plan.plafond_voulu)}, il est à "
+                          f"{pourcent(self.etat.plafond_voiture)}." if self.etat.plafond_voiture is not None else
+                          f"je le mettrais à {pourcent(plan.plafond_voulu)}."])
+        elif plan.plafond_voulu > self.p.plafond_normal_pct and self.trajet:
             r.append([f"Plafond de la voiture : {pourcent(plan.plafond_voulu)} cette nuit,",
                       f"puis {pourcent(self.p.plafond_normal_pct)} quand vous la rebrancherez."])
+        if self.observe and self.sur_off and not self.en_charge and creneaux:
+            r.append(["Charge solaire à l'arrêt :", "je n'ai pas encore vu si la borne attend 23 h ou démarre aussitôt. "
+                      "Vérifiez qu'elle a démarré."])
         if self.observe and not r:
-            r.append(["", "La borne suffit seule : je n'enverrais aucun ordre." if creneaux else "Rien à charger."])
+            r.append(["", "La borne suffit seule : je ne prendrais pas la main." if creneaux else "Rien à charger."])
         return r
 
     def _au_conditionnel(self) -> str:
@@ -500,8 +520,8 @@ class Ecran:
                 "relancer": self.alerte and not self.observe and self.d.essais > 0, "a_jour": self.heure(self.t)}
 
 
-def accueil(pilote: Pilote, d: Decision, t: datetime, p: Parametres) -> dict:
-    return Ecran(pilote, d, t, p).tout()
+def accueil(pilote: Pilote, d: Decision, t: datetime, p: Parametres, rappels: bool = True) -> dict:
+    return Ecran(pilote, d, t, p, rappels).tout()
 
 
 # --- Planning ---------------------------------------------------------------------------------------
@@ -586,7 +606,7 @@ def diagnostic(pilote: Pilote, d: Decision, t: datetime, p: Parametres, valeurs:
                 ["Voiture branchée", f"oui, depuis {h(l.branchee_a)}" if d.vue.etat.branchee else "non"],
                 ["Décision", conduites[plan.conduite]],
                 ["Main tenue", {"aucune": "non", "reserve": "oui, seuil mini", "principale": "oui, jusqu'à la cible"}[str(d.main)]],
-                ["Verdict", str(plan.verdict).replace("_", " ")],
+                ["Verdict", str(plan.verdict).replace("_a_", " à ").replace("_", " ")],
                 ["Garanti", f"{pourcent(plan.garanti_pct)} à {h(e.depart)}" if plan.garanti_pct and e.depart else "rien"],
                 ["Borne seule", f"{pourcent(e.seule[1])} à {h(e.horizon)}"],
                 ["Essais non confirmés", f"{d.essais}, prochain à {h(d.prochain_essai)}" if d.essais else "aucun"],
@@ -599,7 +619,7 @@ def diagnostic(pilote: Pilote, d: Decision, t: datetime, p: Parametres, valeurs:
                                                      f"{kwh(c.kwh)} · {euros(c.cout)} · par {'la borne' if c.par == 'borne' else 'moi'}"]
                       for c in plan.creneaux] or [["Aucun créneau", ""]]],
             ["Valeurs lues", [[nom, lu(cle)] for cle, nom in noms.items() if cle in valeurs]],
-            ["Consommation retenue", [["Trajet habituel", apprise(conso_h)], ["Autres trajets", apprise(conso_a)]]]],
+            ["Consommation retenue", [["Trajet habituel", apprise(conso_h) if p.trajet_habituel_jours else "aucun jour choisi"], ["Autres trajets", apprise(conso_a)]]]],
         "nuits": [{"jour": n.isoformat(), "texte": f"{JOURS[n.weekday()][:3]}. {n.day}"} for n in nuits[:7]],
         "nuit": nuit.isoformat(),
         "journal": [[h(j), texte] for j, texte in reversed(journal) if nuit_de(j, p) == nuit],
