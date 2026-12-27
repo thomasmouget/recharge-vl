@@ -1,0 +1,8 @@
+FROM python:3.14-alpine3.25
+
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+
+COPY app /app
+WORKDIR /app
+
+CMD ["python3", "serveur.py"]

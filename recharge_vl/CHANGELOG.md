@@ -1,0 +1,43 @@
+# Historique
+
+## 0.0.9
+
+- Écrans sombres par défaut, avec un bouton « Mode clair » en bas de l'écran Charge. Le choix est gardé sur chaque appareil.
+- Les horaires et distances du dépôt sont des exemples ; les vrais se règlent dans Home Assistant.
+
+## 0.0.8
+
+- Les écrans : Charge, Trajets, réglage d'un trajet, saisie du niveau, diagnostic. Reliés aux décisions, testés sur la simulation.
+- L'extension installée affiche toujours la page de contrôle et n'envoie aucun ordre : les écrans seront reliés à la maison à l'étape 6.
+- Sans branchement, l'écran reste vert quand la batterie suffit déjà pour le prochain trajet.
+
+## 0.0.7
+
+- Notification à toute heure quand la charge est en panne et demande un geste, puis quand elle reprend. Pas encore reliée au téléphone.
+
+## 0.0.6
+
+- Décisions : prise de main, relecture, nouveaux essais à 3, 5 puis 10 min, main rendue sans mettre la borne en pause, plafond à 85 ou 100 %.
+- Trajets planifiés à l'avance, voyages compris, et rappel de branchement. Testé sur la simulation seulement ; l'extension n'envoie toujours aucun ordre.
+
+## 0.0.5
+
+- Borne et voiture simulées : 5 nuits normales, 16 pannes, avec leurs tests.
+- Lecture de la borne et de la voiture : coupures courtes ignorées, niveau estimé, pannes reconnues. Aucun ordre envoyé.
+
+## 0.0.4
+
+- 85 % visés toutes les nuits, et pour le trajet habituel ; 100 % seulement quand un trajet l'exige.
+- En journée : seuil mini aussitôt, puis attente du solaire ou des heures creuses.
+
+## 0.0.3
+
+- Trajet habituel compté à un minimum de batterie réglable ; l'apprentissage ne descend pas dessous.
+
+## 0.0.2
+
+- Calcul du plan de charge et de la consommation, avec leurs tests. Pas encore relié à l'écran ; aucun ordre envoyé.
+
+## 0.0.1
+
+- Test d'installation : page de contrôle, lecture seule, aucun ordre envoyé.

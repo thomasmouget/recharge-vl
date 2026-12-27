@@ -1,0 +1,170 @@
+"""Des valeurs lues dans Home Assistant à l'état attendu par le calcul. Aucun ordre ici.
+
+La borne n'est relue que toutes les 90 secondes et la voiture toutes les 5 minutes, avec des
+coupures. Ce module garde la dernière valeur sûre, estime le niveau entre deux lectures et
+reconnaît une vraie panne.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+
+from parametres import Parametres
+from plan import Borne, Etat, Main, estimer_niveau, heures_creuses
+
+CHARGE = "Charging"
+PLEINE = "Waiting for car demand"  # la voiture ne demande plus rien
+PAUSE = "Paused"
+LIBRE = {"Ready", "Locked"}  # aucune voiture
+ATTENTE = {"Waiting in queue by Eco-Smart", "Scheduled", "Waiting", "Waiting in queue by Power Sharing",
+           "Waiting in queue by Power Boost"}
+# « Disconnected » est la borne coupée du nuage, pas la voiture débranchée.
+ILLISIBLES = {None, "unavailable", "unknown", "Unknown", "Disconnected", "Updating"}
+ANOMALIES = {"Error": "la borne est en erreur", "Locked, car connected": "la borne est verrouillée"}
+ARRONDI_PCT = 2.0  # branchée, une baisse plus petite vient de l'arrondi, pas de la batterie
+ECART_REFUS_PCT = 3.0  # la voiture s'arrête plus bas que ça sous son plafond : ce n'est pas normal
+
+
+@dataclass(frozen=True)
+class Lecture:
+    """Une valeur et l'heure où elle a été relue. None : indisponible."""
+
+    valeur: str | float | None
+    lu_a: datetime
+
+
+@dataclass(frozen=True)
+class Vue:
+    etat: Etat
+    approximatif: bool  # le niveau est estimé : afficher « ≈ »
+    motif: str  # pourquoi la borne n'est pas fiable, ou vide
+
+
+class Lecteur:
+    """Garde en mémoire ce qui a été lu, pour traverser les coupures courtes."""
+
+    def __init__(self, p: Parametres):
+        self.p = p
+        self.etat_borne: str | None = None
+        self.borne_lue_a: datetime | None = None
+        self.depuis: datetime | None = None  # début de l'état actuel de la borne
+        self.branchee = False
+        self.branchee_a: datetime | None = None
+        self.niveau: float | None = None
+        self.niveau_lu_a: datetime | None = None
+        self.dit_par_la_voiture: float | None = None
+        self.saisi = False  # niveau donné par l'utilisateur : il tient tant que la voiture répète l'ancien
+        self.energie: float | None = None
+        self.energie_au_niveau: float | None = None  # énergie de la session quand le niveau a été lu
+        self.plafond: float | None = None
+        self.affiche: float | None = None  # dernier niveau donné, voiture branchée
+
+    def lire(self, maintenant: datetime, valeurs: dict[str, Lecture], main: Main = Main.AUCUNE,
+             programmation: bool = True) -> Vue:
+        maintenant = maintenant.astimezone(timezone.utc)
+        self._borne(maintenant, valeurs)
+        self._voiture(maintenant, valeurs)
+        borne, motif = self._diagnostic(maintenant, programmation)
+        niveau, approximatif = self._niveau(maintenant)
+        if not self.branchee or niveau is None:
+            self.affiche = None
+        else:
+            if self.affiche is not None and 0 < self.affiche - niveau < ARRONDI_PCT:
+                niveau = self.affiche
+            self.affiche = niveau
+        return Vue(Etat(maintenant, niveau, branchee=self.branchee,
+                        en_charge=self.branchee and self.etat_borne == CHARGE and borne != Borne.ILLISIBLE,
+                        main=main, plafond_voiture=self.plafond, programmation=programmation,
+                        borne=borne, recu_pct=self._recu()), approximatif, motif)
+
+    def saisir(self, niveau: float, maintenant: datetime) -> None:
+        """Pourcentage lu par l'utilisateur au tableau de bord."""
+        if not 0 <= niveau <= 100:
+            raise ValueError("le niveau doit être compris entre 0 et 100")
+        self.niveau, self.energie_au_niveau = float(niveau), self.energie
+        self.niveau_lu_a, self.affiche, self.saisi = maintenant.astimezone(timezone.utc), None, True
+
+    def _borne(self, maintenant: datetime, valeurs: dict[str, Lecture]) -> None:
+        lu = valeurs.get("etat_borne")
+        if lu is None or lu.valeur in ILLISIBLES:
+            if self.etat_borne is None:  # rien lu depuis le démarrage : croire la voiture
+                prise = valeurs.get("branchement")
+                if prise and prise.valeur in ("plugged", "plugged_waiting_for_charge"):
+                    self._brancher(maintenant)
+            return
+        if lu.valeur != self.etat_borne:
+            self.etat_borne, self.depuis = lu.valeur, lu.lu_a
+        self.borne_lue_a = lu.lu_a
+        if lu.valeur in LIBRE:
+            if self.branchee:
+                self.saisi = False  # elle part : ses prochaines lectures font foi
+            self.branchee, self.branchee_a = False, None
+        elif lu.valeur != "Error":
+            self._brancher(lu.lu_a)
+        energie = valeurs.get("energie")
+        if energie and energie.valeur is not None:
+            valeur = float(energie.valeur)
+            if self.energie is not None and valeur < self.energie:  # nouvelle session
+                self.energie_au_niveau = 0.0
+            self.energie = valeur
+
+    def _brancher(self, quand: datetime) -> None:
+        if not self.branchee:
+            self.branchee, self.branchee_a = True, quand
+
+    def _voiture(self, maintenant: datetime, valeurs: dict[str, Lecture]) -> None:
+        plafond, niveau = valeurs.get("plafond"), valeurs.get("batterie")
+        if plafond and plafond.valeur is not None:
+            self.plafond = float(plafond.valeur)
+        if niveau and niveau.valeur is not None:
+            valeur = float(niveau.valeur)
+            if self.saisi and valeur == self.dit_par_la_voiture:
+                return
+            self.dit_par_la_voiture, self.saisi = valeur, False
+            if valeur != self.niveau or self.energie_au_niveau is None:
+                self.niveau, self.energie_au_niveau = valeur, self.energie
+            self.niveau_lu_a = niveau.lu_a
+
+    def _recu(self) -> float:
+        return (self.energie or 0.0) * self.p.rendement / self.p.capacite_kwh * 100 if self.branchee else 0.0
+
+    def _niveau(self, maintenant: datetime) -> tuple[float | None, bool]:
+        if self.niveau is None:
+            return None, False
+        tolerance = timedelta(minutes=self.p.tolerance_voiture_min)
+        # Une lecture d'avant le branchement ne vaut que si elle est récente : la voiture a pu
+        # rouler depuis. Une fois branchée, l'énergie livrée suffit à suivre le niveau.
+        repere = self.branchee_a if self.branchee else maintenant
+        if repere is not None and self.niveau_lu_a < repere - tolerance:
+            return None, False
+        livre = max(0.0, (self.energie or 0.0) - (self.energie_au_niveau or 0.0)) if self.branchee else 0.0
+        estime = estimer_niveau(self.niveau, livre, self.plafond, self.p)
+        plafond = self.p.plafond_normal_pct if self.plafond is None else self.plafond
+        if self.etat_borne == PLEINE and self.branchee and estime >= plafond - ECART_REFUS_PCT:
+            estime = max(estime, plafond)  # la voiture s'est arrêtée d'elle-même à son plafond
+        vieux = self.branchee and maintenant - self.niveau_lu_a > tolerance
+        return estime, vieux or estime - self.niveau >= 0.5
+
+    def _diagnostic(self, maintenant: datetime, programmation: bool) -> tuple[Borne, str]:
+        tolerance = timedelta(minutes=self.p.tolerance_borne_min)
+        if self.borne_lue_a is None or maintenant - self.borne_lue_a > tolerance:
+            return Borne.ILLISIBLE, "borne illisible"
+        etat = self.etat_borne
+        if etat == PAUSE:
+            return Borne.EN_PAUSE, "borne en pause"
+        connus = {CHARGE, PLEINE, "Discharging"} | ATTENTE | LIBRE
+        if etat not in connus:  # Error, Locked car connected, état nouveau
+            return Borne.ALERTE, ANOMALIES.get(etat, f"la borne affiche « {etat} »")
+        retard = timedelta(minutes=self.p.retard_alerte_min)
+        plafond = self.p.plafond_normal_pct if self.plafond is None else self.plafond
+        niveau, _ = self._niveau(maintenant)
+        if etat == PLEINE and maintenant - self.depuis > retard and niveau is not None \
+                and niveau < plafond - ECART_REFUS_PCT:
+            return Borne.ALERTE, "la voiture refuse la charge"
+        if etat in ATTENTE and programmation and self.branchee and (niveau is None or niveau < plafond - 1):
+            creuses = heures_creuses(maintenant - timedelta(days=1), maintenant + timedelta(seconds=1), self.p)
+            for debut, fin in creuses:
+                if debut <= maintenant < fin and maintenant - max(debut, self.depuis) > retard:
+                    return Borne.ALERTE, "la borne n'a pas démarré"
+        return Borne.OK, ""
