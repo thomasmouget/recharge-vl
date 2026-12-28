@@ -7,6 +7,7 @@ const t = (x) => esc(x).replace(/(\d) (?=(h|km|kWh|min)\b|%|€)/g, "$1\u00a0").
   .replace(/(^| )([≈≤àÀ]) (?=[≈\d])/g, "$1$2\u00a0").replace(/ ([:?])/g, "\u00a0$1");
 const phrase = ([gras, suite]) => `${gras ? `<b>${t(gras)}</b> ` : ""}${t(suite)}`;
 const RAFRAICHIR = 15000;
+const MAX_KM = 1000;
 const SAISIES = ["edition", "niveau", "habituel"];  // ne pas redessiner pendant une saisie
 
 let vue = "charge", accueil = null, semaine = null, debut = "", nuit = "", edition = null, habituel = null, numero = 0;
@@ -126,15 +127,19 @@ const lendemain = (jour) => { const d = new Date(`${jour}T12:00:00Z`); d.setUTCD
 
 function dessinerEdition() {
   const e = edition, bouton = (type, nom) => `<button data-type="${type}" aria-pressed="${e.type === type}">${nom}</button>`;
-  const reglages = `<label>${e.retour ? "Kilomètres de l'aller" : "Kilomètres, aller et retour"}<output id="km-lu"></output><input type="range" id="km" min="10" max="${e.court ? 600 : 1000}" step="10" value="${e.km}"></label>
+  const reglages = `<label>${e.retour ? "Kilomètres de l'aller" : "Kilomètres, aller et retour"}<output id="km-lu"></output><input type="range" id="km" min="10" max="${MAX_KM}" step="10" value="${e.km}"></label>
     <label>Heure de départ<output id="depart-lu"></output><input type="range" id="depart" min="4" max="22" step=".25" value="${enHeures(e.depart)}"></label>`;
   const verdict = '<section class="carte" aria-live="polite"><span id="verdict" class="pastille"></span><p id="detail"></p></section>';
   const fin = `<p id="refus" class="erreur note" role="alert" hidden></p><button class="principal" data-action="enregistrer">${e.court ? "Valider" : "Enregistrer"}</button><button class="second" data-retour>Retour</button>`;
+  const o = e.estimation;
+  const destination = `<label>Destination ou nom, si vous voulez<input id="nom" maxlength="40" value="${esc(e.nom)}" placeholder="Lyon" autocomplete="off"></label>
+    <div><button class="second" data-action="distance">Estimer les kilomètres</button>
+    <p id="lieu" class="note" aria-live="polite">${o ? `${t(o.lieu)} : ≈ ${t(`${e.retour ? o.aller : o.aller_retour} km`)}${e.retour ? "" : " aller et retour"}. À corriger si besoin. ` : t("Envoie la destination, et la position de la maison à 1 km près. ")}<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a> · <a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener">corriger la carte</a></p></div>`;
   if (e.court) {
     return `<div class="haut"><h1>${t(e.titre)}</h1><p class="note">À peu près suffit : j'ajoute 30 km de marge.</p></div>
-      <section class="carte champs">${reglages}</section>${verdict}${fin}<div class="liens"><button data-action="aucun">Pas de trajet ce jour-là</button></div>`;
+      <section class="carte champs">${destination}${reglages}</section>${verdict}${fin}<div class="liens"><button data-action="aucun">Pas de trajet ce jour-là</button></div>`;
   }
-  const autre = e.type !== "autre" ? "" : `<label>Nom, si vous voulez<input id="nom" maxlength="40" value="${esc(e.nom)}" placeholder="Lyon" autocomplete="off"></label>
+  const autre = e.type !== "autre" ? "" : `${destination}
     <div class="choix"><button data-reste="" aria-pressed="${!e.retour}">Retour le jour même</button><button data-reste="1" aria-pressed="${!!e.retour}">Je reste sur place</button></div>
     ${e.retour ? `<label>Jour du retour à la maison<input type="date" id="retour" min="${lendemain(e.jour)}" value="${e.retour}"></label>` : ""}${reglages}`;
   return `<div class="haut"><h1>${t(e.titre)}</h1></div>
@@ -149,8 +154,14 @@ function lireEdition() {
     edition.retour = lendemain(edition.jour);
     if ($("#retour")) $("#retour").value = edition.retour;
   }
-  if (edition.court) edition.type = !accueil.habituel_a_regler && edition.km === edition.habituel.km && edition.depart === edition.habituel.depart ? "habituel" : "autre";
+  if (edition.court) edition.type = !accueil.habituel_a_regler && !edition.nom.trim() && edition.km === edition.habituel.km && edition.depart === edition.habituel.depart ? "habituel" : "autre";
   if ($("#km")) { $("#km-lu").innerHTML = t(`${edition.km} km`); $("#depart-lu").innerHTML = t(direHeure(edition.depart)); }
+}
+
+// Aller seul si l'on reste sur place, aller et retour sinon.
+function appliquerEstimation() {
+  const o = edition.estimation;
+  if (o) edition.km = Math.min(MAX_KM, edition.retour ? o.aller : o.aller_retour);
 }
 
 function demande() {
@@ -268,6 +279,17 @@ const ACTIONS = {
   },
   async essai() { await appeler("essai", {}); await rafraichir(true); },
   async theme() { theme(estClair() ? "sombre" : "clair"); await rafraichir(true); },
+  async distance() {
+    lireEdition();
+    const mienne = edition, nom = edition.nom;
+    if ($("#refus")) $("#refus").hidden = true;
+    $("#lieu").textContent = "Recherche…";
+    try { mienne.estimation = {nom, ...await appeler("distance", {nom})}; } catch (x) { mienne.estimation = null; if (edition === mienne) await rafraichir(true); throw x; }
+    if (edition !== mienne || vue !== "edition") return;
+    lireEdition();
+    appliquerEstimation();
+    await rafraichir(true);
+  },
   async oui() { await appeler("confirmer", {jour: accueil.trajet.jour}); await montrer("charge"); },
   async aucun() {
     await appeler("trajet", {jour: edition?.court && vue === "edition" ? edition.jour : accueil.trajet.jour, type: "aucun"});
@@ -322,10 +344,17 @@ document.addEventListener("click", async (evenement) => {
     if (d.type) edition.type = d.type;
     else edition.retour = d.reste ? edition.retour || lendemain(edition.jour) : "";
     if (edition.type !== "autre") edition.retour = "";
+    if (d.reste !== undefined) appliquerEstimation();
     rafraichir(true);
   }
 });
-document.addEventListener("input", () => { if (vue === "edition") { lireEdition(); apercevoir(); } });
+document.addEventListener("input", (evenement) => {
+  if (vue !== "edition") return;
+  // Une estimation ne vaut que pour la destination cherchée, et cède devant un réglage à la main.
+  if (["nom", "km"].includes(evenement.target.id)) edition.estimation = null;
+  lireEdition();
+  apercevoir();
+});
 document.addEventListener("visibilitychange", () => { if (!document.hidden && !SAISIES.includes(vue)) rafraichir(); });
 setInterval(() => { if (!document.hidden && !SAISIES.includes(vue)) rafraichir(); }, RAFRAICHIR);
 montrer("charge");

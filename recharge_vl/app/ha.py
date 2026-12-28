@@ -1,7 +1,7 @@
 """Lecture de Home Assistant. Aucun moyen d'envoyer un ordre à la borne ou à la voiture.
 
-Trois appels seulement, tous écrits ici :
-- le rendu d'un modèle fixe, qui lit les états (l'API directe donne une heure de lecture périmée
+Tous les appels sont écrits ici :
+- le rendu de deux modèles fixes : la position de la maison, et les états (l'API directe donne une heure de lecture périmée
   quand la valeur ne change pas, voir home-assistant/core#181392) ;
 - l'historique, une fois, pour apprendre la consommation ;
 - une notification vers un téléphone.
@@ -26,6 +26,7 @@ MODELE = """{%- set ns = namespace(l=[]) -%}
 {%- set ns.l = ns.l + [[groupe, e, states[e].state, as_timestamp(states[e].last_reported), states[e].name]] -%}
 {%- endfor -%}{%- endfor -%}
 {{ ns.l | to_json }}"""
+MAISON = "{{ [state_attr('zone.home', 'latitude'), state_attr('zone.home', 'longitude')] | to_json }}"
 # Fin du nom de chaque entité, telle que Home Assistant la crée en français.
 ENTITES = {
     "etat_borne": ("wallbox", "sensor", "description_de_l_etat"),
@@ -77,6 +78,11 @@ class HomeAssistant:
                            for e, (groupe, etat, _, nom) in lus.items() if groupe == "mobile_app"}
         return {cle: Lecture(self._valeur(cle, lus[e][1]), datetime.fromtimestamp(lus[e][2], timezone.utc))
                 for cle, e in self.trouvees.items()}
+
+    def maison(self) -> tuple[float, float]:
+        """Latitude et longitude de la maison. Lève une exception si Home Assistant ne les donne pas."""
+        latitude, longitude = self._appeler("/core/api/template", {"template": MAISON})
+        return float(latitude), float(longitude)
 
     def _trouver(self, cle: str, lus: dict) -> str | None:
         if cle in self.choisies:

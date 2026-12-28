@@ -117,6 +117,8 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
 .choix [aria-pressed=true]{background:var(--bouton);color:var(--sur-bouton)}
 main>.choix button:not([aria-pressed=true]){background:var(--carte)}
 .telephones{margin-top:12px}
+#lieu{margin-top:8px}
+#lieu a{color:inherit}
 .semaine-jours{grid-template-columns:repeat(7,1fr)}
 .semaine-jours button{padding:0;font-size:13px}
 .pastille{display:inline-block;padding:8px 14px;border-radius:18px;font-size:13px;font-weight:600}

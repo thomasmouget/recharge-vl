@@ -144,6 +144,12 @@ class Extension(AvecHA):
         app.passer(datetime.now(timezone.utc))
         self.assertTrue(app.voir("accueil", {})["habituel_a_regler"])
         self.assertIsNone(app.decision.trajet)  # rien n'est supposé
+        self.assertEqual(app.voir("accueil", {})["bandeau"]["couleur"], "orange")
+        demain = datetime.now(app.p.tz).date() + timedelta(days=1)
+        app.faire("trajet", {"jour": demain.isoformat(), "type": "aucun"})
+        self.assertEqual(app.voir("accueil", {})["bandeau"]["titre"], "Aucun trajet prévu")  # répondu
+        app.faire("trajet", {"jour": demain.isoformat(), "type": "habituel"})
+        app.agenda.prevus.clear()
         bon = {"km": "120", "batterie": "35", "depart": "08:15", "branchement": "19:00", "jours": list(range(7))}
         for faux in ({"km": "0"}, {"km": "x"}, {"depart": ""}, {"jours": [7]}, {"jours": "1"}, {"batterie": "90"}, {"batterie": "0"}):
             with self.subTest(faux), self.assertRaises(ValueError):

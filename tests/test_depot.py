@@ -28,15 +28,22 @@ class Depot(unittest.TestCase):
         self.assertIn(f"## {config}", TEXTES[RACINE / "recharge_vl/CHANGELOG.md"])
 
     def test_aucun_ordre_possible(self):
-        """Seul ha.py parle à Home Assistant, et ne connaît qu'un service : prévenir un téléphone."""
+        """Seul ha.py parle à Home Assistant, et ne connaît qu'un service : prévenir un téléphone.
+
+        distance.py ne lit que deux sites publics, sans jeton ni corps de demande.
+        """
         for f in (RACINE / "recharge_vl/app").glob("*.py"):
             for mot in ("call_service", "websocket", "/services", "urllib.request", "http.client", "socket", "subprocess"):
-                if f.name != "ha.py":
+                if f.name != "ha.py" and (f.name, mot) != ("distance.py", "urllib.request"):
                     self.assertNotIn(mot, TEXTES[f], f.name)
         ha = TEXTES[RACINE / "recharge_vl/app/ha.py"]
         self.assertEqual(re.findall(r"/services/[\w/]*", ha), ["/services/notify/mobile_app_"])
         self.assertEqual(sorted(set(re.findall(r"/(?:core|addons)/[\w/]+", ha))),
                          ["/addons/self/info", "/core/api/history/period/", "/core/api/services/notify/mobile_app_", "/core/api/template"])
+        distance = TEXTES[RACINE / "recharge_vl/app/distance.py"]
+        self.assertEqual(re.findall(r"https?://([\w.]+)", distance), ["nominatim.openstreetmap.org", "routing.openstreetmap.de"])
+        for mot in ("supervisor", "jeton", "Authorization", "data=", "method"):
+            self.assertNotIn(mot, distance)
         serveur = TEXTES[RACINE / "recharge_vl/app/serveur.py"]
         self.assertIn("actif=False", serveur)
         self.assertNotIn("actif=True", serveur + TEXTES[RACINE / "recharge_vl/app/web.py"])

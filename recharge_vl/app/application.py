@@ -35,8 +35,10 @@ class Application:
                  actif: bool = False, prevenir: Callable[[str, str, str], None] | None = None,
                  telephones: Callable[[], dict[str, tuple[str, bool | None]]] = dict,
                  erreur: Callable[[], str] = str, horloge: Callable[[], datetime] | None = None,
-                 secours: str = "/recharge-voiture", habituel_regle: bool = True):
+                 secours: str = "/recharge-voiture", habituel_regle: bool = True,
+                 distance: Callable[[str], tuple[str, int]] | None = None):
         self.p, self.lire, self.fichier, self.prevenir = p, lire, fichier, prevenir
+        self.distance = distance
         self.telephones, self.erreur, self.horloge = telephones, erreur, horloge
         self.telephone: str | None = None  # None : pas encore choisi ; vide : aucun
         self.a_prevenir: list[tuple[datetime, Rappel]] = []
@@ -195,8 +197,11 @@ class Application:
             if quoi == "habituel":
                 return self._voir_habituel()
             if quoi == "accueil":
-                return ecran.accueil(self.pilote, self.decision, self.maintenant, self.p,
-                                     not self.prevenir or bool(self.telephone)) | {
+                page = ecran.accueil(self.pilote, self.decision, self.maintenant, self.p,
+                                     not self.prevenir or bool(self.telephone))
+                if self._trajet_ignore() and page["bandeau"]["couleur"] == "vert":
+                    page["bandeau"] |= {"couleur": "orange", "titre": "Trajet de demain inconnu"}
+                return page | {
                     "secours": self.secours, "telephones": self._choix() if self.telephone is None else [],
                     "habituel_a_regler": not self.habituel_regle}
             if quoi == "semaine":
@@ -212,6 +217,8 @@ class Application:
 
     def faire(self, action: str, corps: dict) -> dict:
         """Une action de la page. Lève ValueError avec un message lisible si elle est refusée."""
+        if action == "distance":  # hors du verrou : la réponse peut prendre quelques secondes
+            return self._estimer(str(corps.get("nom") or "")[:80])
         with self.verrou:
             if self.maintenant is None:
                 raise ValueError("l'application démarre, réessayez dans un instant")
@@ -245,6 +252,13 @@ class Application:
         self._envoyer_notifications(self.maintenant)
         return {"ok": True}
 
+    def _estimer(self, destination: str) -> dict:
+        if not self.distance:
+            raise ValueError("estimation indisponible, réglez les kilomètres à la main")
+        lieu, km = self.distance(destination)
+        dizaine = lambda x: -(-x // 10) * 10  # à la dizaine au-dessus, comme le curseur
+        return {"lieu": lieu, "aller": dizaine(km), "aller_retour": dizaine(2 * km)}
+
     def _regler_habituel(self, corps: dict) -> None:
         """Trajet habituel saisi à l'écran. En cas de refus, rien n'est changé."""
         jours = corps.get("jours")
@@ -267,6 +281,12 @@ class Application:
         if hasattr(self, "pilote"):
             self.pilote.p = self.pilote.lecteur.p = self.agenda.p = p
             self._apprendre()
+
+    def _trajet_ignore(self) -> bool:
+        """Rien n'est réglé ni répondu pour demain : « aucun trajet » serait une supposition."""
+        demain = self.maintenant.astimezone(self.p.tz).date() + timedelta(days=1)
+        return (not self.habituel_regle and not self.decision.trajet and demain not in self.agenda.prevus
+                and not self.agenda.voyage(demain))
 
     def _voir_habituel(self) -> dict:
         p = self.p

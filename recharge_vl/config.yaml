@@ -1,5 +1,5 @@
 name: Recharge VL
-version: "0.0.10"
+version: "0.0.11"
 slug: recharge_vl
 description: Prépare la charge de la voiture pour le prochain départ (mode observation, aucun ordre envoyé)
 arch:

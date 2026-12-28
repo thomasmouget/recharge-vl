@@ -6,7 +6,7 @@ RESEAU=rvl-essai; DONNEES=$(mktemp -d)
 nettoyer() { docker rm -f rvl-app rvl-sup >/dev/null 2>&1 || true; docker network rm $RESEAU >/dev/null 2>&1 || true; }
 nettoyer; [ "${GARDER:-}" ] || trap nettoyer EXIT
 (cd recharge_vl && docker buildx build . --tag rvl:essai --file Dockerfile --platform linux/amd64 --pull --load \
-  --label io.hass.type=app --build-arg BUILD_VERSION=0.0.10 --build-arg BUILD_ARCH=amd64)
+  --label io.hass.type=app --build-arg BUILD_VERSION=0.0.11 --build-arg BUILD_ARCH=amd64)
 docker network create --subnet 172.30.32.0/23 $RESEAU >/dev/null
 docker run -d --name rvl-sup --network $RESEAU --ip 172.30.32.2 --network-alias supervisor -p 127.0.0.1:18080:80 \
   -v "$PWD/tests/faux_ha.py:/s.py:ro" --entrypoint python3 rvl:essai -u /s.py >/dev/null
@@ -24,5 +24,6 @@ import urllib.request, urllib.error
 try: print(urllib.request.urlopen("http://recharge-vl:8099/").status)
 except urllib.error.HTTPError as e: print(e.code)')
 [ "$CODE" = 403 ] && echo "OK  accès refusé hors Ingress"
+docker exec rvl-app python3 -c "import ssl; assert ssl.create_default_context().cert_store_stats()['x509_ca']" && echo "OK  certificats présents pour les services de carte"
 curl -fsS http://127.0.0.1:18080/requetes | grep -q '"interdites": \[\]' && echo "OK  seules des lectures reçues"
 docker logs rvl-app 2>&1 | tail -4

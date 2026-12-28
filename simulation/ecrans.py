@@ -28,6 +28,12 @@ class Situation:
     gestes: list[tuple[datetime, Callable[[Maison], None]]] = field(default_factory=list)
 
 
+def distance_inventee(destination: str) -> tuple[str, int]:
+    if destination.strip().casefold() != "lyon":
+        raise ValueError("destination introuvable, précisez la ville ou réglez les kilomètres à la main")
+    return "Lyon, Métropole de Lyon, France", 223
+
+
 class Demo:
     """La maison et l'application avancent ensemble, minute par minute."""
 
@@ -40,7 +46,8 @@ class Demo:
         self.notifications: list = []
         self.chez_moi: bool | None = None
         self.app = Application(P, self.maison.lire, self.maison.ordonner, fichier, s.actif,
-                               lambda *n: self.notifications.append(n), lambda: {"tel": ("Mon téléphone", self.chez_moi)})
+                               lambda *n: self.notifications.append(n), lambda: {"tel": ("Mon téléphone", self.chez_moi)},
+                               distance=distance_inventee)
         self.app.telephone = "tel" if s.telephone else None
         s.preparer(self.app)
         self.t, self.gestes = s.debut, list(s.gestes)

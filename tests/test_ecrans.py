@@ -1,6 +1,7 @@
 """Les écrans, sur la maison simulée : textes, couleurs, actions et adresses."""
 
 import json
+import re
 import sys
 import tempfile
 import threading
@@ -271,6 +272,7 @@ class Web(unittest.TestCase):
     def test_aucune_adresse_exterieure(self):
         for nom in ("index.html", "style.css", "app.js"):
             texte = (STATIQUE / nom).read_text(encoding="utf-8")
+            texte = re.sub(r'<a href="https://www\.openstreetmap\.org/\w+" target="_blank" rel="noopener">', "", texte)  # liens à toucher, rien de chargé
             self.assertNotRegex(texte, r"https?://|[\"'(]/api|src=\"/|url\(/")
 
 

@@ -16,7 +16,7 @@ FICHIERS = {"/": ("index.html", "text/html; charset=utf-8"), "/style.css": ("sty
             "/app.js": ("app.js", "text/javascript; charset=utf-8"), "/inter.woff2": ("inter.woff2", "font/woff2"),
             "/space-grotesk.woff2": ("space-grotesk.woff2", "font/woff2")}
 VUES = {"accueil", "habituel", "semaine", "diagnostic"}
-ACTIONS = {"trajet", "confirmer", "confirmer_semaine", "niveau", "relancer", "apercu", "telephone", "essai", "habituel"}
+ACTIONS = {"trajet", "confirmer", "confirmer_semaine", "niveau", "relancer", "apercu", "telephone", "essai", "habituel", "distance"}
 TAILLE_MAX = 4096
 SECURITE = {"Content-Security-Policy": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'self'",
             "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"}

@@ -1,5 +1,10 @@
 # Historique
 
+## 0.0.11
+
+- Bouton « Estimer les kilomètres » : la distance par la route depuis la maison, d'après la destination saisie. Aller et retour, ou aller seul si l'on reste sur place. La charge nécessaire suit. Services publics d'OpenStreetMap, interrogés seulement quand on touche le bouton.
+- Tant que le trajet habituel n'est pas réglé et que rien n'est répondu pour demain, l'écran est orange, « Trajet de demain inconnu », au lieu de vert.
+
 ## 0.0.10
 
 - Mode observation sur la vraie maison : la borne et la voiture sont lues dans Home Assistant toutes les 30 secondes, et les vrais écrans remplacent la page de contrôle. Aucun ordre ne peut partir.

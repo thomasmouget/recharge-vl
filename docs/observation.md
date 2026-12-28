@@ -9,13 +9,26 @@
 | `notify.mobile_app_…` | en cas de rappel ou d'alerte | prévenir le téléphone choisi à l'écran |
 | Nom de l'extension | au démarrage | ouvrir la bonne page depuis la notification |
 
-Tout est dans `app/ha.py`. Aucun autre service n'y figure : un test vérifie le code, un autre contrôle chaque demande reçue par un faux Home Assistant. En dernier rempart, `serveur.py` refuse tout ordre, même si le pilotage était activé par erreur.
+Tout est dans `app/ha.py`. Aucun autre service de Home Assistant n'y figure : un test vérifie le code, un autre contrôle chaque demande reçue par un faux Home Assistant. En dernier rempart, `serveur.py` refuse tout ordre, même si le pilotage était activé par erreur.
 
 Pourquoi un modèle et non l'API des états : celle-ci peut donner une heure de lecture périmée quand la valeur ne change pas (home-assistant/core#181392). Constaté sur la vraie borne. Le modèle donne la bonne heure.
 
 ## Entités
 
 Elles sont trouvées seules, par l'intégration (Wallbox, Renault) et la fin de leur nom en français. Aucun nom complet n'est dans le code. Si l'une change de nom, l'écran dit laquelle manque, et elle peut être indiquée dans les réglages de l'extension.
+
+## Estimation des kilomètres
+
+Seule sortie vers internet, uniquement quand on touche « Estimer les kilomètres » (`app/distance.py`) :
+
+| Service | Reçoit | Donne |
+|---|---|---|
+| nominatim.openstreetmap.org | la destination saisie | le lieu trouvé, montré à l'écran |
+| routing.openstreetmap.de (FOSSGIS) | le lieu trouvé et la position de la maison, arrondie à 1 km près environ | la route la plus rapide |
+
+Ces services sont gratuits, sans clé et sans garantie. Leurs règles sont suivies : une demande par seconde au plus, nom d'application, réponses gardées, source affichée. Ils reçoivent aussi l'adresse internet de la maison, comme tout site, et le second garde un journal des demandes. En cas d'échec, les kilomètres se règlent à la main. Trafic, péages et détours ne sont pas comptés.
+
+Écartés : l'action Waze de Home Assistant (n'existe que si l'intégration est ajoutée, avec un trajet fixe interrogé toutes les 5 minutes) et le service de l'IGN (réseau routier français).
 
 ## Trajet habituel
 

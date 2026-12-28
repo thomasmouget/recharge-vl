@@ -41,6 +41,8 @@ class FauxHA(BaseHTTPRequestHandler):
         self.recues.append(("POST", self.path, corps))
         if self.panne or self.headers.get("Authorization") != f"Bearer {self.jeton}":
             return self.repondre(502 if self.panne else 401, {})
+        if self.path == "/core/api/template" and "zone.home" in corps["template"]:
+            return self.repondre(200, [48.123456, 2.654321])
         if self.path == "/core/api/template":
             return self.repondre(200, [[g, e, etat, time.time() - 20, f"Nom de {e}"] for g, x in self.etats.items() for e, etat in x.items()])
         return self.repondre(200, [])
