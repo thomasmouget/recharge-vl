@@ -7,12 +7,13 @@ L'autonomie affichée par la voiture n'est jamais utilisée.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 
 from parametres import Parametres
 
 SAUT_RECHARGE_PCT = 3.0  # hausse de niveau, voiture débranchée, qui trahit une recharge non vue
+FAUX_SAUT = timedelta(minutes=30)  # une hausse effacée avant n'a jamais existé
 
 
 @dataclass(frozen=True)
@@ -42,13 +43,28 @@ class Estimation:
     apprise: bool  # faux : valeur choisie par l'utilisateur
 
 
+def sans_faux_sauts(releves: list[Releve]) -> list[Releve]:
+    """Retire les niveaux qui bondissent puis reviennent aussitôt : ni recharge, ni consommation."""
+    propres, cru = [], None
+    for i, r in enumerate(releves):
+        if r.niveau is not None:
+            if cru is not None and r.niveau > cru + SAUT_RECHARGE_PCT and any(
+                    s.niveau is not None and s.niveau <= cru + SAUT_RECHARGE_PCT
+                    for s in releves[i + 1:] if s.instant - r.instant < FAUX_SAUT):
+                propres.append(replace(r, niveau=None))
+                continue
+            cru = r.niveau
+        propres.append(r)
+    return propres
+
+
 def journees(releves: list[Releve], p: Parametres) -> list[Journee]:
     """Distance et batterie utilisée, jour par jour. Les journées douteuses sont écartées."""
     cumul: dict[date, list[float]] = {}
     douteux: set[date] = set()
     km = niveau = None
     branchee = False
-    for r in sorted(releves, key=lambda r: r.instant):
+    for r in sans_faux_sauts(sorted(releves, key=lambda r: r.instant)):
         jour = r.instant.astimezone(p.tz).date()
         total = cumul.setdefault(jour, [0.0, 0.0])
         if r.branchee is not None:

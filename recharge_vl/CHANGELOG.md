@@ -1,5 +1,10 @@
 # Historique
 
+## 0.0.12
+
+- Faux sauts de batterie ignorés : une hausse de plus de 3 points que la charge n'explique pas est mise en doute, et la dernière valeur crédible reste utilisée. L'écran et le journal le disent. Si la voiture la répète pendant 30 minutes, elle est crue.
+- Ces sauts ne faussent plus la consommation apprise.
+
 ## 0.0.11
 
 - Bouton « Estimer les kilomètres » : la distance par la route depuis la maison, d'après la destination saisie. Aller et retour, ou aller seul si l'on reste sur place. La charge nécessaire suit. Services publics d'OpenStreetMap, interrogés seulement quand on touche le bouton.

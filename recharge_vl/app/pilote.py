@@ -98,6 +98,7 @@ class Pilote:
         self._branchee = False
         self._aurait: Ordre | None = None
         self._note = ""
+        self._suspect: float | None = None
         self._maison: bool | None = None
         self._arrivee: datetime | None = None
         self._panne_depuis: datetime | None = None
@@ -119,6 +120,7 @@ class Pilote:
                telephone_maison: bool | None = None) -> Decision:
         """`conso` donne les kWh/km pour le trajet habituel (vrai) ou un autre (faux)."""
         vue = self.lecteur.lire(t, valeurs, self.main, self.programmation)
+        self._noter_saut(t)
         if self.lecteur.borne_lue_a and vue.etat.branchee != self._branchee:
             self._changer_branchement(t, vue.etat.branchee)
         self.trajet = self._choisir_trajet(t, vue, conso)
@@ -146,6 +148,14 @@ class Pilote:
             self._note = decision.a_vous
             self.journal(t, decision.a_vous or "tout est rentré dans l'ordre")
         return decision
+
+    def _noter_saut(self, t: datetime) -> None:
+        suspect, cru = self.lecteur.suspect, self.lecteur.dit_par_la_voiture
+        if suspect and self._suspect is None:
+            self.journal(t, f"batterie annoncée à {suspect[0]:.0f} %, hausse inexpliquée : ignorée, je reste sur {cru:.0f} %")
+        elif not suspect and self._suspect is not None:
+            self.journal(t, f"batterie : lecture de nouveau crue, {cru:.0f} %")
+        self._suspect = suspect[0] if suspect else None
 
     def _changer_branchement(self, t: datetime, branchee: bool) -> None:
         self._branchee = branchee

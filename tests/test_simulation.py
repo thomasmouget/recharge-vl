@@ -305,5 +305,69 @@ class Lire(unittest.TestCase):
         self.assertAlmostEqual(m.kwh, (9 - 1 / 60) * 7.5, delta=0.1)
 
 
+class FauxSauts(unittest.TestCase):
+    """Le niveau annoncé bondit sans que la charge l'explique."""
+
+    def suivre(self, lectures, borne="Waiting for car demand", energie=5.0, prise="plugged", lecteur=None, debut=h(14, 9)):
+        """Une lecture toutes les 5 min : un niveau, ou (niveau, énergie, état de la borne)."""
+        l, vues = lecteur or Lecteur(P), []
+        for i, x in enumerate(lectures):
+            niveau, kwh, etat_ = x if isinstance(x, tuple) else (x, energie, borne)
+            t = debut + 5 * i * MIN
+            vues.append(l.lire(t, {"etat_borne": Lecture(etat_, t), "energie": Lecture(kwh, t), "batterie": Lecture(niveau, t),
+                                   "plafond": Lecture(100.0, t), "branchement": Lecture(prise, t)}))
+        return l, [v.etat.niveau for v in vues], vues
+
+    def test_saut_puis_retour(self):
+        for borne, prise in (("Waiting for car demand", "plugged"), ("Ready", "unplugged")):
+            with self.subTest(borne):
+                l, niveaux, vues = self.suivre([80.0, 87.0, 87.0, 87.0, 87.0, 79.0], borne, prise=prise)
+                self.assertEqual(niveaux[:5], [80] * 5)
+                self.assertEqual([v.approximatif for v in vues[:5]], [False] + [True] * 4)
+                self.assertIsNone(l.suspect)
+                self.assertEqual(l.dit_par_la_voiture, 79)
+
+    def test_saut_au_moment_ou_la_charge_reprend(self):
+        """Le faux niveau est écarté, et l'énergie livrée fait avancer l'estimation."""
+        _, niveaux, _ = self.suivre([(80.0, 5.0, "Scheduled"), (86.0, 5.1, "Charging"), (86.0, 5.7, "Charging"),
+                                     (81.0, 6.3, "Charging")])
+        self.assertAlmostEqual(niveaux[1], 80.1, delta=0.05)
+        self.assertAlmostEqual(niveaux[2], 80.7, delta=0.05)
+        self.assertAlmostEqual(niveaux[3], 81, delta=0.01)
+
+    def test_hausse_repetee_30_min_est_crue(self):
+        _, niveaux, _ = self.suivre([60.0] + [70.0] * 7)
+        self.assertEqual(niveaux, [60] * 7 + [70])
+
+    def test_vraie_charge_jamais_mise_en_doute(self):
+        l = Lecteur(P)
+        for pas in (1, 12):  # lectures toutes les 5 min, puis voiture muette une heure
+            for i in range(0, 60, pas):
+                kwh = i * 0.62
+                l, niveaux, _ = self.suivre([(20.0 + int(kwh * P.rendement / P.capacite_kwh * 100), kwh, "Charging")],
+                                            lecteur=l if i else Lecteur(P), debut=h(14, 9) + 5 * i * MIN)
+                self.assertIsNone(l.suspect)
+
+    def test_charge_ailleurs_crue(self):
+        self.assertEqual(self.suivre([40.0, 55.0, 70.0], "Ready")[1], [40, 55, 70])  # borne rapide
+        l, _, _ = self.suivre([40.0], "Ready", prise="unplugged")  # puis muette, et branchée à la maison
+        self.assertEqual(self.suivre([75.0], "Scheduled", lecteur=l, debut=h(14, 12))[1], [75])
+
+    def test_borne_muette_la_charge_reste_plausible(self):
+        l, _, _ = self.suivre([40.0], "Charging")
+        t = h(14, 11)
+        l.lire(t, {"batterie": Lecture(55.0, t)})
+        self.assertEqual(l.dit_par_la_voiture, 55)
+
+    def test_l_utilisateur_tranche(self):
+        l, _, _ = self.suivre([80.0, 87.0])
+        l.saisir(87, h(14, 9, 6))
+        self.assertIsNone(l.suspect)
+        self.assertEqual(self.suivre([87.0], lecteur=l, debut=h(14, 9, 10))[1], [87])
+        l, _, _ = self.suivre([80.0, 87.0])
+        l.saisir(80, h(14, 9, 6))
+        self.assertEqual(self.suivre([87.0], lecteur=l, debut=h(14, 9, 10))[1], [80])
+
+
 if __name__ == "__main__":
     unittest.main()
