@@ -2,7 +2,7 @@
 
 Extension Home Assistant personnelle : garantir l'autonomie demandée à l'heure du départ, au moindre coût.
 
-Version actuelle : **0.0.11, mode observation**. L'extension lit la borne et la voiture dans Home Assistant, montre le plan et ce qu'elle ferait. Elle ne contient aucun moyen d'envoyer un ordre à la borne ou à la voiture ; le pilotage reste testé sur une simulation.
+Version actuelle : **0.0.12, mode observation**. L'extension lit la borne et la voiture dans Home Assistant, montre le plan et ce qu'elle ferait. Elle ne contient aucun moyen d'envoyer un ordre à la borne ou à la voiture ; le pilotage reste testé sur une simulation.
 
 Ce dépôt ne doit contenir ni immatriculation, ni numéro de série, ni mot de passe, ni habitudes réelles : les trajets et horaires du code, des tests et des simulations sont des exemples.
 

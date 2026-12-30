@@ -41,4 +41,14 @@
 
 Ces délais sont des choix, réglables dans `parametres.py`. Un niveau lu plus de 15 min avant le branchement est refusé : la voiture a pu rouler depuis.
 
+## Faux sauts de batterie
+
+Observé sur la vraie voiture : le niveau bondit de 6 à 8 points sans charge, puis revient 5 à 20 minutes plus tard. Cause inconnue. Un faux niveau trop haut pourrait arrêter une charge trop tôt.
+
+- Hausse acceptée : l'énergie livrée par la borne depuis la dernière valeur crue, plus 3 points. Au-delà, la lecture est ignorée ; le niveau reste estimé d'après la charge, avec « ≈ ».
+- Une hausse répétée pendant 30 minutes est crue. Dans ce cas, la charge dure au plus 30 minutes de trop, et le plafond de la voiture l'arrête de toute façon.
+- Une baisse est toujours crue.
+- Crue aussitôt : hausse pendant que la voiture est branchée ailleurs, ou après plus de 15 minutes de silence hors de la borne.
+- Limites : une première lecture, juste après un redémarrage de l'extension, ne peut être comparée à rien ; un faux saut de 3 points ou moins passe.
+
 Un ordre perdu est reconnu à la relecture, 3 min après.

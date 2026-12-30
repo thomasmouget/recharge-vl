@@ -195,6 +195,29 @@ class Utilisateur(unittest.TestCase):
         self.assertEqual(p.passer(SOIR, m.lire(), lambda _: HAB).vue.etat.niveau, 60)
 
 
+class FauxSaut(unittest.TestCase):
+    def test_la_charge_n_est_pas_arretee(self):
+        """En pleine charge vers le seuil mini, 7 points de trop pendant 20 min."""
+        m = Maison(h(14, 15), 22, branchee=True)
+        notes = []
+        p = Pilote(P, Agenda(P), m.ordonner, True, journal=lambda t, x: notes.append(x))
+        debut, vus = h(14, 15, 30), []
+        while m.maintenant < h(14, 16, 5):
+            valeurs = m.lire()
+            faux = debut <= m.maintenant < debut + timedelta(minutes=20)
+            if faux:
+                valeurs["batterie"] = replace(valeurs["batterie"], valeur=valeurs["batterie"].valeur + 7)
+            d = p.passer(m.maintenant, valeurs, lambda _: HAB)
+            if faux:
+                vus.append((d.main, d.vue.etat.en_charge, abs(d.vue.etat.niveau - m.niveau) < 2))
+            m.avancer(m.maintenant + timedelta(minutes=1))
+        self.assertEqual(set(vus), {(Main.RESERVE, True, True)})
+        rendue = [o[0] for o in m.ordres if o[2] == "eco_mode"]
+        self.assertTrue(all(t >= debut + timedelta(minutes=20) for t in rendue), rendue)  # au vrai seuil seulement
+        self.assertEqual(len([x for x in notes if "inexpliquée" in x]), 1)
+        self.assertEqual(len([x for x in notes if "de nouveau crue" in x]), 1)
+
+
 class Rappels(unittest.TestCase):
     def arriver(self, agenda, quand=h(14, 19), branchee=False):
         m = Maison(quand - timedelta(minutes=5), 30, branchee=branchee)

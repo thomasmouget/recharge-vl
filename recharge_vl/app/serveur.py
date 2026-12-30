@@ -1,4 +1,4 @@
-"""Recharge VL 0.0.11 : mode observation.
+"""Recharge VL 0.0.12 : mode observation.
 
 Lit la borne et la voiture dans Home Assistant, calcule, montre. Aucun ordre ne peut partir :
 `ha.py` ne sait que lire et prévenir un téléphone, et `aucun_ordre` refuse tout le reste.
@@ -19,7 +19,7 @@ from ha import HomeAssistant
 from parametres import Parametres
 from web import serveur_web
 
-VERSION = "0.0.11"
+VERSION = "0.0.12"
 PORT = 8099
 DONNEES = Path("/data")
 CADENCE_S = 30

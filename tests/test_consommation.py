@@ -30,6 +30,14 @@ class Journees(unittest.TestCase):
                           r(23, None, 60)], P)
         self.assertEqual([(j.km, j.pct) for j in liste], [(210, 38 + 41)])
 
+    def test_faux_saut_sans_effet(self):
+        """Bond de 6 points effacé en 5 min : ni consommation en plus, ni journée perdue."""
+        base = [r(6, 1000, 90, False), r(8, 1100, 60), r(9, branchee=True)]
+        quand = datetime(2026, 9, 14, 12, tzinfo=ZoneInfo("Europe/Paris"))
+        saut = [Releve(quand, 1100, 66), Releve(quand + timedelta(minutes=5), 1100, 60)]
+        for avant in (base, base[:2]):  # branchée, puis débranchée
+            self.assertEqual([(j.km, j.pct) for j in journees(avant + saut, P)], [(100, 30)])
+
     def test_coupures_ignorees(self):
         liste = journees([r(6, 1000, 90, False), r(7), r(8, 1100, None), r(9, None, 60)], P)
         self.assertEqual([(j.km, j.pct) for j in liste], [(100, 30)])

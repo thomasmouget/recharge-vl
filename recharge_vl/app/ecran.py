@@ -326,6 +326,9 @@ class Ecran:
         vu = self.lecteur.niveau_lu_a
         if self.inconnu:
             note = "La voiture ne donne pas son niveau. Saisissez-le pour un plan plus juste."
+        elif self.lecteur.suspect:
+            note = (f"La voiture annonce {self.lecteur.suspect[0]:.0f} %, une hausse que rien n'explique. "
+                    f"Je l'ignore et je pars du niveau {'saisi' if self.lecteur.saisi else 'vu'} à {self.heure(vu)}.")
         elif environ:
             source = "le niveau saisi à" if self.lecteur.saisi else "la lecture de"
             note = f"Niveau estimé d'après la charge, depuis {source} {self.heure(vu)}."
@@ -592,7 +595,8 @@ def diagnostic(pilote: Pilote, d: Decision, t: datetime, p: Parametres, valeurs:
         if v.valeur is None:
             return "indisponible"
         x = f"{v.valeur:g}".replace(".", ",") if isinstance(v.valeur, float) else VALEURS.get(v.valeur, str(v.valeur))
-        return f"{x}{unites.get(nom, '')} · {h(v.lu_a)}"
+        ignore = " · ignorée" if nom == "batterie" and l.suspect else ""
+        return f"{x}{unites.get(nom, '')} · {h(v.lu_a)}{ignore}"
 
     nuits = sorted({nuit_de(j[0], p) for j in journal} | {nuit_de(t, p)}, reverse=True)
     nuit = nuit if nuit in nuits else nuits[0]
