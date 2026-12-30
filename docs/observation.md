@@ -7,9 +7,10 @@
 | Rendu d'un modèle fixe | toutes les 30 s | lire l'état de la borne, de la voiture et la présence des téléphones |
 | Historique de 10 jours | une fois, au premier démarrage | apprendre la consommation : kilométrage, niveau, branchement |
 | `notify.mobile_app_…` | en cas de rappel ou d'alerte | prévenir le téléphone choisi à l'écran |
+| Ordres (liste ci-dessous) | seulement pilotage activé | charger, rendre la main, plafond de la voiture |
 | Nom de l'extension | au démarrage | ouvrir la bonne page depuis la notification |
 
-Tout est dans `app/ha.py`. Aucun autre service de Home Assistant n'y figure : un test vérifie le code, un autre contrôle chaque demande reçue par un faux Home Assistant. En dernier rempart, `serveur.py` refuse tout ordre, même si le pilotage était activé par erreur.
+Tout est dans `app/ha.py`. Les ordres y forment une liste fermée : `select.select_option` (« off » ou « eco_mode »), `switch.turn_on`, `button.press` (reprendre la programmation), `number.set_value` (plafond de la voiture, 85 ou 100 %). Tout le reste est refusé, comme une entité du mauvais genre ou plus de 20 ordres en une heure. Un test vérifie le code, un autre contrôle chaque demande reçue par un faux Home Assistant.
 
 Pourquoi un modèle et non l'API des états : celle-ci peut donner une heure de lecture périmée quand la valeur ne change pas (home-assistant/core#181392). Constaté sur la vraie borne. Le modèle donne la bonne heure.
 
@@ -45,9 +46,17 @@ Aucun horaire réel n'est dans le code. Le trajet habituel se règle dans l'ongl
 
 `/data/donnees.json` : trajets, journal, relevés des 60 derniers jours, téléphone choisi. Compris dans les sauvegardes de l'extension, jamais envoyé ailleurs.
 
-## À vérifier avant le pilotage réel (étape 7)
+## Constaté sur la vraie borne
 
-- Borne laissée sur « off » : démarre-t-elle au branchement, ou à 23 h ? Jamais observé. L'écran reste orange dans ce cas.
+- Charge solaire sur « off » : la voiture branchée le soir attend (« Scheduled ») et la charge démarre vers 23 h. C'est la borne qui attend, pas la voiture. Le repli marche donc aussi sur « off ».
+- La programmation de la borne peut durer plus longtemps que les heures creuses : la charge continue alors en heures pleines, l'extension ne l'arrête pas.
+- La charge et le plafond peuvent être changés hors de Home Assistant (application de la voiture ou de la borne). Ces gestes sont respectés.
+
+## À confirmer avec les premiers ordres réels
+
+- « off » lance-t-il la charge à lui seul ? Sinon la reprise part 3 minutes après ; simulé, le résultat est le même.
+- Le mode éco, puis « reprendre la programmation », rendent-ils bien la main ?
+
 - Écart entre niveau prévu et niveau réel au départ : noté au journal chaque matin.
 - Délais de relecture réels, coupures, et réaction de la borne en mode éco après une pause.
 - Lien « Commandes manuelles » et ouverture par la notification dans l'app du téléphone.

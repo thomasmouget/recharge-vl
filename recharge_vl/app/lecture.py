@@ -17,11 +17,12 @@ CHARGE = "Charging"
 PLEINE = "Waiting for car demand"  # la voiture ne demande plus rien
 PAUSE = "Paused"
 LIBRE = {"Ready", "Locked"}  # aucune voiture
-ATTENTE = {"Waiting in queue by Eco-Smart", "Scheduled", "Waiting", "Waiting in queue by Power Sharing",
-           "Waiting in queue by Power Boost"}
+DELESTAGE = {"Waiting in queue by Power Sharing", "Waiting in queue by Power Boost"}  # la maison consomme trop
+ATTENTE = {"Waiting in queue by Eco-Smart", "Scheduled", "Waiting"} | DELESTAGE
 # « Disconnected » est la borne coupée du nuage, pas la voiture débranchée.
 ILLISIBLES = {None, "unavailable", "unknown", "Unknown", "Disconnected", "Updating"}
 ANOMALIES = {"Error": "la borne est en erreur", "Locked, car connected": "la borne est verrouillée"}
+TROP = "la maison consomme trop, la borne attend"
 ARRONDI_PCT = 2.0  # branchée, une baisse plus petite vient de l'arrondi, pas de la batterie
 SAUT_PCT = 3.0  # hausse que rien n'explique au-delà : la lecture est mise en doute
 SAUT_CONFIRME = timedelta(minutes=30)  # répétée aussi longtemps, elle est crue ; faux sauts vus : 20 min au plus
@@ -65,10 +66,14 @@ class Lecteur:
         self.energie_au_niveau: float | None = None  # énergie de la session quand le niveau a été lu
         self.plafond: float | None = None
         self.affiche: float | None = None  # dernier niveau donné, voiture branchée
+        self.repris = False  # valeurs d'avant un redémarrage, pas encore confrontées à une lecture
 
     def lire(self, maintenant: datetime, valeurs: dict[str, Lecture], main: Main = Main.AUCUNE,
              programmation: bool = True) -> Vue:
         maintenant = maintenant.astimezone(timezone.utc)
+        if self.repris and maintenant - self.dit_a > timedelta(minutes=self.p.tolerance_voiture_min):
+            self.__init__(self.p)  # arrêt trop long : la voiture a pu rouler ou charger ailleurs
+        self.repris = False
         self._borne(maintenant, valeurs)
         self._voiture(maintenant, valeurs)
         borne, motif = self._diagnostic(maintenant, programmation)
@@ -83,6 +88,23 @@ class Lecteur:
                         en_charge=self.branchee and self.etat_borne == CHARGE and borne != Borne.ILLISIBLE,
                         main=main, plafond_voiture=self.plafond, programmation=programmation,
                         borne=borne, recu_pct=self._recu()), approximatif, motif)
+
+    def en_dict(self) -> dict:
+        """Dernier niveau cru, pour juger la première lecture après un redémarrage."""
+        if self.dit_par_la_voiture is None:
+            return {}
+        return {"niveau": self.dit_par_la_voiture, "dit_a": self.dit_a.isoformat(), "energie": self.energie,
+                "energie_dite": self.energie_dite, "branchee_a": self.branchee_a and self.branchee_a.isoformat()}
+
+    def reprendre(self, valeurs: dict) -> None:
+        if not valeurs:
+            return
+        self.dit_par_la_voiture, self.energie_dite, self.energie = (valeurs[c] for c in ("niveau", "energie_dite", "energie"))
+        self.repris = True
+        self.dit_a = self.niveau_lu_a = datetime.fromisoformat(valeurs["dit_a"])
+        self.niveau, self.energie_au_niveau = self.dit_par_la_voiture, self.energie_dite
+        if valeurs.get("branchee_a"):
+            self.branchee, self.branchee_a = True, datetime.fromisoformat(valeurs["branchee_a"])
 
     def saisir(self, niveau: float, maintenant: datetime) -> None:
         """Pourcentage lu par l'utilisateur au tableau de bord."""
@@ -207,5 +229,5 @@ class Lecteur:
             creuses = heures_creuses(maintenant - timedelta(days=1), maintenant + timedelta(seconds=1), self.p)
             for debut, fin in creuses:
                 if debut <= maintenant < fin and maintenant - max(debut, self.depuis) > retard:
-                    return Borne.ALERTE, "la borne n'a pas démarré"
+                    return Borne.ALERTE, TROP if etat in DELESTAGE else "la borne n'a pas démarré"
         return Borne.OK, ""

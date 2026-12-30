@@ -15,8 +15,8 @@ STATIQUE = Path(__file__).resolve().parent / "statique"
 FICHIERS = {"/": ("index.html", "text/html; charset=utf-8"), "/style.css": ("style.css", "text/css; charset=utf-8"),
             "/app.js": ("app.js", "text/javascript; charset=utf-8"), "/inter.woff2": ("inter.woff2", "font/woff2"),
             "/space-grotesk.woff2": ("space-grotesk.woff2", "font/woff2")}
-VUES = {"accueil", "habituel", "semaine", "diagnostic"}
-ACTIONS = {"trajet", "confirmer", "confirmer_semaine", "niveau", "relancer", "apercu", "telephone", "essai", "habituel", "distance"}
+VUES = {"accueil", "habituel", "semaine", "diagnostic", "pilotage"}
+ACTIONS = {"trajet", "confirmer", "confirmer_semaine", "niveau", "relancer", "apercu", "telephone", "essai", "habituel", "distance", "piloter"}
 TAILLE_MAX = 4096
 SECURITE = {"Content-Security-Policy": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'self'",
             "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"}

@@ -27,8 +27,8 @@ class Depot(unittest.TestCase):
         self.assertEqual(config, code)
         self.assertIn(f"## {config}", TEXTES[RACINE / "recharge_vl/CHANGELOG.md"])
 
-    def test_aucun_ordre_possible(self):
-        """Seul ha.py parle à Home Assistant, et ne connaît qu'un service : prévenir un téléphone.
+    def test_ordres_en_liste_fermee(self):
+        """Seul ha.py parle à Home Assistant, et ne connaît que les services écrits ici.
 
         distance.py ne lit que deux sites publics, sans jeton ni corps de demande.
         """
@@ -37,16 +37,17 @@ class Depot(unittest.TestCase):
                 if f.name != "ha.py" and (f.name, mot) != ("distance.py", "urllib.request"):
                     self.assertNotIn(mot, TEXTES[f], f.name)
         ha = TEXTES[RACINE / "recharge_vl/app/ha.py"]
-        self.assertEqual(re.findall(r"/services/[\w/]*", ha), ["/services/notify/mobile_app_"])
+        self.assertEqual(re.findall(r"/services/[\w/]*", ha), ["/services/notify/mobile_app_", "/services/"])
+        self.assertEqual(sorted(set(re.findall(r'"((?:select|switch|button|number|lock)/\w+)"', ha))),
+                         ["button/press", "number/set_value", "select/select_option", "switch/turn_on"])
         self.assertEqual(sorted(set(re.findall(r"/(?:core|addons)/[\w/]+", ha))),
-                         ["/addons/self/info", "/core/api/history/period/", "/core/api/services/notify/mobile_app_", "/core/api/template"])
+                         ["/addons/self/info", "/core/api/history/period/", "/core/api/services/", "/core/api/services/notify/mobile_app_", "/core/api/template"])
         distance = TEXTES[RACINE / "recharge_vl/app/distance.py"]
         self.assertEqual(re.findall(r"https?://([\w.]+)", distance), ["nominatim.openstreetmap.org", "routing.openstreetmap.de"])
         for mot in ("supervisor", "jeton", "Authorization", "data=", "method"):
             self.assertNotIn(mot, distance)
         serveur = TEXTES[RACINE / "recharge_vl/app/serveur.py"]
-        self.assertIn("actif=False", serveur)
-        self.assertNotIn("actif=True", serveur + TEXTES[RACINE / "recharge_vl/app/web.py"])
+        self.assertNotIn("actif=", serveur + TEXTES[RACINE / "recharge_vl/app/web.py"])
 
     def test_reglages_proposes(self):
         """Chaque réglage de l'extension existe dans le code, et inversement."""

@@ -84,6 +84,7 @@ dd{margin:0 0 0 18px;font-weight:600}
 .second[data-retour]{background:none;border:1.5px solid var(--trait)}
 .carte .principal,.carte>.second{margin-top:10px}
 .deux{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+.carte ul{margin:8px 0 0;padding-left:18px;display:grid;gap:5px;font-size:14px}
 .liens{display:flex;flex-wrap:wrap;justify-content:center;gap:0 12px;font-size:13px}
 .liens a,.liens button{min-height:44px;display:flex;align-items:center;color:inherit;text-decoration:underline;text-underline-offset:3px;padding:0 2px}
 

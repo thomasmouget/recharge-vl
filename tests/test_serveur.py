@@ -13,7 +13,7 @@ from pathlib import Path
 RACINE = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(RACINE / "recharge_vl" / "app"), str(RACINE / "tests")]
 import serveur  # noqa: E402
-from faux_ha import B, V, FauxHA, interdites  # noqa: E402
+from faux_ha import B, V, FauxHA, interdites, ordres  # noqa: E402
 from ha import HomeAssistant  # noqa: E402
 from parametres import Parametres  # noqa: E402
 
@@ -31,7 +31,15 @@ class AvecHA(unittest.TestCase):
         self.dossier = Path(d.name)
 
     def tearDown(self):
-        self.assertEqual(interdites(self.faux.recues), [])  # après chaque essai
+        """Après chaque essai : rien d'autre que des lectures, sauf les ordres attendus par l'essai."""
+        permis = {("select/select_option", f"select.{B}charge_solaire", "off"),
+                  ("select/select_option", f"select.{B}charge_solaire", "eco_mode"),
+                  ("switch/turn_on", f"switch.{B}pause_reprise", None),
+                  ("button/press", f"button.{B}reprendre_la_programmation", None),
+                  ("number/set_value", f"number.{V}niveau_de_charge_cible", 85.0),
+                  ("number/set_value", f"number.{V}niveau_de_charge_cible", 100.0)} if getattr(self, "pilotage", False) else set()
+        self.assertEqual(set(ordres(self.faux.recues)) - permis, set())
+        self.assertEqual([r for r in interdites(self.faux.recues) if not r[1].startswith("/core/api/services/")], [])
 
 
 class Lecture(AvecHA):
@@ -41,7 +49,8 @@ class Lecture(AvecHA):
         self.assertEqual({k: v.valeur for k, v in lu.items()}, {
             "etat_borne": "Waiting in queue by Eco-Smart", "charge_solaire": "eco_mode", "pause_reprise": "off",
             "puissance": 0.0, "energie": 0.0, "courant_max": 32.0, "verrou": "unlocked", "batterie": 45.0,
-            "kilometrage": 10000.0, "branchement": "plugged", "etat_charge": "waiting_for_current_charge", "plafond": 85.0})
+            "kilometrage": 10000.0, "branchement": "plugged", "etat_charge": "waiting_for_current_charge", "plafond": 85.0,
+            "reprendre_programmation": None})
         self.assertEqual(self.ha.telephones, {"telephone_un": ("Nom de device_tracker.telephone_un", False),
                                               "telephone_deux": ("Nom de device_tracker.telephone_deux", None)})
 
@@ -99,13 +108,94 @@ class Extension(AvecHA):
         with self.assertRaisesRegex(ValueError, "ne calcule plus"):
             app.voir("accueil", {})
 
-    def test_aucun_ordre_meme_si_le_pilotage_etait_active(self):
+    def test_aucun_ordre_tant_que_le_pilotage_n_est_pas_active(self):
         app = self.app()
         self.faux.etats["renault"][f"number.{V}niveau_de_charge_cible"] = "80"
-        self.faux.etats["wallbox"][f"sensor.{B}description_de_l_etat"] = "Paused"
-        app.pilote.piloter(True)  # impossible depuis l'écran : essai du dernier rempart
+        self.faux.etats["wallbox"][f"select.{B}charge_solaire"] = "off"
+        for _ in range(3):
+            app.passer(datetime.now(timezone.utc))
+        app.voir("pilotage", {})
+        self.assertEqual(ordres(self.faux.recues), [])
+        self.assertEqual(serveur.etat(app), "en observation")
+
+    def test_activer_puis_arreter(self):
+        self.pilotage = True
+        app = self.app()
+        self.faux.etats["wallbox"][f"select.{B}charge_solaire"] = "off"
+        self.faux.etats["renault"][f"number.{V}niveau_de_charge_cible"] = "100"
         app.passer(datetime.now(timezone.utc))
-        self.assertTrue(any("refusé (PermissionError)" in x for _, x in app.journal))
+        demain = datetime.now(app.p.tz).date() + timedelta(days=1)
+        app.faire("trajet", {"jour": demain.isoformat(), "type": "aucun"})
+        annonce = app.voir("pilotage", {})
+        self.assertEqual((annonce["actif"], annonce["bloque"], len(annonce["a_savoir"])), (False, "", 2))
+        self.assertEqual(annonce["aussitot"], ["Remettre le mode éco", "Plafond de la voiture à 85 %"])
+        self.assertEqual(ordres(self.faux.recues), [])  # l'annonce n'envoie rien
+        for faux in (None, 1, "oui"):
+            with self.assertRaises(ValueError):
+                app.faire("piloter", {"actif": faux})
+        app.faire("piloter", {"actif": True})
+        envoyes = [("select/select_option", f"select.{B}charge_solaire", "eco_mode"),
+                   ("number/set_value", f"number.{V}niveau_de_charge_cible", 85.0)]
+        self.assertEqual(ordres(self.faux.recues), envoyes)  # exactement ce qui était annoncé
+        app.passer(datetime.now(timezone.utc))
+        self.assertIn("confirmé par relecture : remettre le mode éco", [x for _, x in app.journal])
+        autre = self.app()  # le choix survit à un redémarrage, sans ordre de plus
+        self.assertEqual(serveur.etat(autre), "pilotage actif")
+        autre.passer(datetime.now(timezone.utc))
+        self.assertEqual(ordres(self.faux.recues), envoyes)
+        autre.faire("piloter", {"actif": False})
+        self.faux.etats["renault"][f"number.{V}niveau_de_charge_cible"] = "70"
+        autre.passer(datetime.now(timezone.utc))
+        self.assertEqual(ordres(self.faux.recues), envoyes)
+        self.assertFalse(self.app().pilote.actif)
+
+    def test_activation_refusee_si_un_ordre_est_impossible(self):
+        app = self.app()
+        del self.faux.etats["wallbox"][f"button.{B}reprendre_la_programmation"]
+        app.passer(datetime.now(timezone.utc))
+        self.assertIn("reprendre la programmation", app.voir("pilotage", {})["bloque"])
+        with self.assertRaisesRegex(ValueError, "reprendre la programmation"):
+            app.faire("piloter", {"actif": True})
+        self.assertFalse(app.pilote.actif)
+
+    def test_seuls_les_ordres_de_la_liste(self):
+        self.pilotage = True
+        self.app()
+        self.ha.lire()
+        for reglage, valeur in (("courant_max", 16), ("verrou", "locked"), ("pause_reprise", "off"), ("charge_solaire", "full_solar"),
+                                ("plafond", 80.0), ("plafond", None), ("etat_borne", "x"), ("reprendre_programmation", "x")):
+            with self.subTest(reglage), self.assertRaises(PermissionError):
+                self.ha.ordonner(reglage, valeur)
+        self.assertEqual(ordres(self.faux.recues), [])
+        self.ha.trouvees["pause_reprise"] = f"lock.{B}verrou"  # mauvaise entité donnée dans les réglages
+        with self.assertRaises(PermissionError):
+            self.ha.ordonner("pause_reprise", "on")
+        for _ in range(20):
+            self.ha.ordonner("charge_solaire", "eco_mode")
+        with self.assertRaisesRegex(PermissionError, "trop d'ordres"):
+            self.ha.ordonner("charge_solaire", "eco_mode")
+
+    def test_ordre_refuse_par_home_assistant(self):
+        app = self.app()
+        app.passer(datetime.now(timezone.utc))
+        self.faux.panne = True
+        app.pilote.piloter(True)
+        app.pilote.a_rendre, app.pilote.main = True, app.pilote.main
+        self.faux.etats["wallbox"][f"select.{B}charge_solaire"] = "off"
+        app.valeurs["charge_solaire"] = type(app.valeurs["charge_solaire"])("off", app.valeurs["charge_solaire"].lu_a)
+        app._calculer(datetime.now(timezone.utc), app.valeurs)
+        self.assertTrue(any("refusé (HTTPError 502)" in x for _, x in app.journal), app.journal)
+        self.pilotage = True  # la demande est partie, sans effet
+
+    def test_faux_saut_juste_apres_un_redemarrage(self):
+        app = self.app()
+        t = datetime.now(timezone.utc)
+        app.passer(t)
+        self.faux.etats["renault"][f"sensor.{V}batterie"] = "52"
+        apres = self.app()
+        apres.passer(t + timedelta(minutes=1))
+        self.assertAlmostEqual(apres.decision.vue.etat.niveau, 45, delta=1)
+        self.assertIsNotNone(apres.pilote.lecteur.suspect)
 
     def test_choix_du_telephone_et_essai(self):
         app = self.app()

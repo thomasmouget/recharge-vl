@@ -1,5 +1,15 @@
 # Historique
 
+## 0.1.0
+
+- Pilotage réel, à activer à l'écran. Tant que ce n'est pas fait, rien ne change : observation, aucun ordre. L'écran montre avant l'activation les ordres qui partiraient aussitôt. Il s'arrête de la même façon, à tout moment, et le choix survit à un redémarrage.
+- Ordres possibles : lancer ou relancer la charge, remettre le mode éco et la programmation, plafond de la voiture à 85 ou 100 %. Ni courant maximal, ni verrou, ni pause. 20 ordres par heure au plus.
+- Un plafond relevé à la main dans la voiture, une fois branchée, est respecté jusqu'au débranchement.
+- Une borne trouvée en charge hors heures creuses, charge solaire à l'arrêt, n'est plus contrariée.
+- Borne qui attend parce que la maison consomme trop : dit à l'écran, sans ordre inutile.
+- Faux sauts de batterie reconnus aussi juste après un redémarrage.
+- Charge solaire à l'arrêt : la borne attend bien ses heures creuses, constaté ; l'avertissement a disparu.
+
 ## 0.0.12
 
 - Faux sauts de batterie ignorés : une hausse de plus de 3 points que la charge n'explique pas est mise en doute, et la dernière valeur crédible reste utilisée. L'écran et le journal le disent. Si la voiture la répète pendant 30 minutes, elle est crue.

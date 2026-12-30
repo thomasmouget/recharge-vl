@@ -30,7 +30,11 @@ Le niveau saisi tient tant que la voiture répète son ancienne valeur. Dès qu'
 
 ## Diagnostic
 
-Lecture seule : décision, connexions, plan, valeurs lues, consommation retenue, journal par nuit (de midi à midi). Le pilotage ne s'active pas depuis l'écran.
+Lecture seule : décision, connexions, plan, valeurs lues, consommation retenue, journal par nuit (de midi à midi). 
+
+## Pilotage
+
+En observation, une carte de l'écran Charge propose « Activer le pilotage ». L'écran suivant dit ce qui partirait aussitôt, calculé sur une copie sans rien envoyer, et ce qui manque. L'activation est refusée si une entité nécessaire est introuvable ou si la borne est illisible. Une fois actif, le lien « Pilotage » permet d'arrêter. Le choix survit à un redémarrage ; si le fichier de données est abîmé, retour en observation.
 
 ## Par rapport aux captures d'origine
 

@@ -4,7 +4,7 @@ Tout se passe en mémoire : ce module ne connaît ni réseau ni vraie borne. Cha
 porte son origine :
 - [mesuré] : relevé dans l'historique de Home Assistant ;
 - [doc] : documentation de Wallbox ou code de l'intégration Home Assistant ;
-- [supposé] : jamais observé, à vérifier sur la vraie borne avant l'étape 7.
+- [supposé] : jamais observé, à confirmer avec les premiers ordres réels.
 """
 
 from __future__ import annotations
@@ -60,8 +60,11 @@ class Maison:
     solaire: str = "eco_mode"
     plafond: float = 85.0
     programmation: bool = True
-    # Sur « off », une voiture qu'on vient de brancher attend-elle les heures creuses ? [supposé]
-    off_attend_heures_creuses: bool = False
+    # Sur « off », une voiture qu'on vient de brancher attend les heures creuses.
+    off_attend_heures_creuses: bool = True  # [mesuré] ; False : charge dès le branchement
+    # Passer sur « off » lance-t-il la charge à lui seul ? Vu une fois, juste après une reprise manuelle :
+    # rien ne dit lequel des deux ordres a agi. [supposé]
+    off_lance_la_charge: bool = True
     puissance_kw: Callable[[datetime], float] = lambda _: 7.5  # moyenne d'une charge complète [mesuré]
     soleil_kw: Callable[[datetime], float] = lambda _: 0.0
     capacite_kwh: float = 87.0
@@ -143,7 +146,7 @@ class Maison:
             self.plafond = float(valeur)
             return
         if reglage == "charge_solaire":
-            self.libre = valeur == "off" and self.branchee and (self.libre or self.solaire != "off")
+            self.libre = self.off_lance_la_charge and valeur == "off" and self.branchee and (self.libre or self.solaire != "off")
             self.solaire = valeur
         elif reglage == "pause_reprise":
             # Une action manuelle passe avant la programmation et le solaire [doc].

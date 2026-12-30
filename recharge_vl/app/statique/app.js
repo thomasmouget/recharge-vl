@@ -8,7 +8,7 @@ const t = (x) => esc(x).replace(/(\d) (?=(h|km|kWh|min)\b|%|€)/g, "$1\u00a0").
 const phrase = ([gras, suite]) => `${gras ? `<b>${t(gras)}</b> ` : ""}${t(suite)}`;
 const RAFRAICHIR = 15000;
 const MAX_KM = 1000;
-const SAISIES = ["edition", "niveau", "habituel"];  // ne pas redessiner pendant une saisie
+const SAISIES = ["edition", "niveau", "habituel", "pilotage"];  // ne pas redessiner pendant une saisie
 
 let vue = "charge", accueil = null, semaine = null, debut = "", nuit = "", edition = null, habituel = null, numero = 0;
 
@@ -83,6 +83,9 @@ function trajet(c) {
     <button class="second" data-vue="${c.etat === "voyage" ? "trajets" : "demain"}">${c.etat === "aucun" ? "Ajouter un trajet" : "Modifier"}</button></section>`;
 }
 
+const EnObservation = () => `<section class="carte"><h2>En observation</h2><p>Je regarde et je calcule. Aucun ordre ne part vers la borne ni la voiture.</p>
+  <button class="principal" data-vue="pilotage">Activer le pilotage</button></section>`;
+
 const ARegler = () => `<section class="carte"><h2>Votre trajet habituel</h2><p>Pas encore réglé : aucun trajet n'est supposé d'avance.</p>
   <button class="principal" data-vue="habituel">Le régler</button></section>`;
 
@@ -100,8 +103,8 @@ function dessinerCharge() {
     + `<div class="paves">${e.paves.map((p) => `<div class="pave ${p.couleur}">${t(p.libelle)}<b>${t(p.valeur)}</b></div>`).join("")}</div>`
     + (e.relancer ? '<button class="principal" data-action="relancer">Relancer la charge maintenant</button>' : "")
     + (e.niveau_inconnu ? '<button class="principal" data-vue="niveau">Saisir le niveau</button>' : "")
-    + (e.habituel_a_regler ? ARegler() : "") + anneau(e.anneau) + frise(e.frise) + trajet(e.trajet) + (e.telephones.length ? prevenir(e.telephones) : "")
-    + `<div class="liens">${e.niveau_inconnu ? "" : '<button data-vue="niveau">Saisir le niveau</button>'}<button data-vue="diagnostic">Diagnostic</button><a href="${esc(e.secours)}" target="_top">Commandes manuelles</a><button data-action="theme">${estClair() ? "Mode sombre" : "Mode clair"}</button></div>
+    + (e.habituel_a_regler ? ARegler() : "") + anneau(e.anneau) + frise(e.frise) + trajet(e.trajet) + (e.telephones.length ? prevenir(e.telephones) : "") + (e.pilotage === "observation" ? EnObservation() : "")
+    + `<div class="liens">${e.niveau_inconnu ? "" : '<button data-vue="niveau">Saisir le niveau</button>'}${e.pilotage === "observation" ? "" : '<button data-vue="pilotage">Pilotage</button>'}<button data-vue="diagnostic">Diagnostic</button><a href="${esc(e.secours)}" target="_top">Commandes manuelles</a><button data-action="theme">${estClair() ? "Mode sombre" : "Mode clair"}</button></div>
       <p class="note jour-lu">À ${t(`jour à ${e.a_jour}`)}</p>`;
 }
 
@@ -206,6 +209,23 @@ const dessinerNiveau = () => `<div class="haut"><h1>Niveau de la voiture</h1><p 
   <section class="carte champs"><label>Pourcentage affiché au tableau de bord<input id="niveau" inputmode="numeric" placeholder="45" autocomplete="off"></label>
   <p id="refus" class="erreur" role="alert" hidden></p><button class="principal" data-action="niveau">Valider</button></section><button class="second" data-retour>Retour</button>`;
 
+function dessinerPilotage(p) {
+  const liste = (titre, lignes) => `<section class="carte"><h2>${titre}</h2><ul>${lignes.map((x) => `<li>${t(x)}</li>`).join("")}</ul></section>`;
+  const retour = '<p id="refus" class="erreur note" role="alert" hidden></p>';
+  if (p.actif) {
+    return `<div class="haut"><h1>Pilotage actif</h1><p class="note">J'envoie des ordres à la borne et à la voiture quand la borne seule ne suffit pas.</p></div>
+      ${liste("Si vous l'arrêtez", ["Plus aucun ordre ne part, tout de suite.", "La borne garde son dernier réglage et charge selon sa programmation.", "Une charge en cours n'est pas coupée."])}
+      ${retour}<button class="principal" data-action="arreter">Arrêter le pilotage</button><button class="second" data-retour>Retour</button>`;
+  }
+  const aussitot = p.aussitot.length ? p.aussitot : [p.branchee ? "Aucun ordre pour l'instant." : "Aucun ordre pour l'instant : la voiture n'est pas branchée."];
+  return `<div class="haut"><h1>Activer le pilotage ?</h1><p class="note">La borne continue de charger seule en heures creuses. Je n'interviens que si cela ne suffit pas.</p></div>
+    ${p.bloque ? `<section class="carte"><p class="erreur">${t(p.bloque)}.</p></section>` : liste("Dès l'activation", aussitot)}
+    ${p.a_savoir.length ? liste("À savoir", p.a_savoir) : ""}
+    ${liste("Je peux", ["Lancer ou relancer la charge.", "Remettre le mode éco et la programmation.", "Régler le plafond de la voiture à 85 ou 100 %."])}
+    ${liste("Jamais", ["Changer le courant maximal de la borne.", "Toucher à son verrou.", "Mettre la charge en pause."])}
+    ${retour}<button class="principal" data-action="activer"${p.bloque ? " disabled" : ""}>Activer le pilotage</button><button class="second" data-retour>Pas maintenant</button>`;
+}
+
 function dessinerDiagnostic(d) {
   const bloc = ([titre, lignes]) => `<section class="carte"><h2>${t(titre)}</h2>${lignes.map(([a, b]) => `<div class="ligne"><span>${t(a)}</span><b>${t(b)}</b></div>`).join("")}</section>`;
   return `<div class="haut"><h1>Diagnostic</h1><p class="note">Lecture seule.</p>${d.erreur ? `<p class="erreur">${t(d.erreur)}</p>` : ""}</div>${d.blocs.map(bloc).join("")}
@@ -240,7 +260,11 @@ async function rafraichir(force) {
   const mienne = vue;
   let html;
   try {
-    let diagnostic;
+    let diagnostic, pilotage;
+    if (vue === "pilotage") {
+      pilotage = await appeler("pilotage");
+      if (pilotage.attente) throw new Error(pilotage.attente);
+    }
     if (vue === "diagnostic") {
       diagnostic = await appeler(`diagnostic?nuit=${nuit}`);
       if (diagnostic.attente) throw new Error(diagnostic.attente);
@@ -249,7 +273,7 @@ async function rafraichir(force) {
     if (mienne !== vue) return;
     couper("");
     html = {charge: dessinerCharge, trajets: dessinerTrajets, edition: dessinerEdition, niveau: dessinerNiveau, habituel: dessinerHabituel,
-      diagnostic: () => dessinerDiagnostic(diagnostic)}[vue]();
+      pilotage: () => dessinerPilotage(pilotage), diagnostic: () => dessinerDiagnostic(diagnostic)}[vue]();
   } catch (x) {
     // Ne jamais laisser croire qu'un ancien écran est à jour.
     couper(accueil?.a_jour ? `L'application ne répond plus. Affichage de ${accueil.a_jour}.` : x.message);
@@ -278,6 +302,8 @@ const ACTIONS = {
     await montrer("charge");
   },
   async essai() { await appeler("essai", {}); await rafraichir(true); },
+  async activer() { await appeler("piloter", {actif: true}); await montrer("charge"); },
+  async arreter() { await appeler("piloter", {actif: false}); await montrer("charge"); },
   async theme() { theme(estClair() ? "sombre" : "clair"); await rafraichir(true); },
   async distance() {
     lireEdition();

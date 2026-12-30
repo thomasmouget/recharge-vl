@@ -1,6 +1,6 @@
 # Décisions
 
-`recharge_vl/app/pilote.py` décide, `recharge_vl/app/trajets.py` garde l'agenda. Le pilote passe chaque minute : il lit, calcule le plan, compare ce qu'il veut à ce que la borne montre, et envoie au plus un ordre à la borne et un à la voiture. Livré en mode observation : il note ce qu'il aurait envoyé, rien ne part.
+`recharge_vl/app/pilote.py` décide, `recharge_vl/app/trajets.py` garde l'agenda. Le pilote passe chaque minute : il lit, calcule le plan, compare ce qu'il veut à ce que la borne montre, et envoie au plus un ordre à la borne et un à la voiture. En observation, il note ce qu'il aurait envoyé et rien ne part ; le pilotage s'active à l'écran.
 
 ## Ordres possibles
 
@@ -26,7 +26,9 @@ Jamais : courant maximal, verrou, mise en pause. L'application d'origine passait
 8. Borne trouvée sur « off » sans raison : mode éco remis, pour que le repli et le solaire fonctionnent.
 9. Départ en retard : la charge continue jusqu'à 4 h après l'heure prévue si la cible n'est pas atteinte.
 10. Plafond : changé seulement voiture branchée à la maison. Le retour à 85 % se fait donc au branchement suivant, pour ne pas limiter une recharge en route.
-11. Redémarrage : l'état du pilotage est enregistré, la borne relue, aucun ordre répété.
+11. Plafond relevé à la main, voiture branchée : gardé jusqu'au débranchement.
+12. Maison qui consomme trop, la borne attend : aucun ordre, une alerte si cela dure.
+13. Redémarrage : l'état du pilotage est enregistré, la borne relue, aucun ordre répété.
 
 ## Couleurs
 
@@ -41,7 +43,7 @@ Vert : tenu avec les 30 min de sécurité. Orange : sécurité ou marge entamée
 
 ## Rappel de branchement
 
-Une notification par arrivée du téléphone à la maison, 5 min après, si la voiture n'est pas branchée : elle rappelle le trajet, ou le demande s'il n'est pas confirmé. L'envoi réel sera relié à l'étape 6.
+Une notification par arrivée du téléphone à la maison, 5 min après, si la voiture n'est pas branchée : elle rappelle le trajet, ou le demande s'il n'est pas confirmé. 
 
 ## Alerte à toute heure
 

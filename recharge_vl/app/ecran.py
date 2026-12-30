@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 
-from lecture import CHARGE, PAUSE, PLEINE
+from lecture import CHARGE, PAUSE, PLEINE, TROP
 from parametres import Parametres
 from pilote import Couleur, Decision, Pilote
 from plan import Borne, Conduite, Creneau, Main, Verdict, borne_seule, heures_creuses
@@ -52,9 +52,10 @@ class Ecran:
         fin_hc = heures_creuses(t, t + timedelta(days=2), p)[0][1].astimezone(p.tz)
         self.horizon = self.depart if self.depart and not self.passe else fin_hc
         self.inconnu = self.etat.niveau is None
-        # Sur « off », une charge en cours continue sans attendre les heures creuses.
+        # Sur « off », hors heures creuses, une charge en cours a été lancée à la main : elle continue.
         self.sur_off = pilote._solaire == "off"
-        self.libre = self.en_charge and (pilote.geste_utilisateur or self.sur_off and not pilote.actif)
+        self.libre = self.en_charge and (pilote.geste_utilisateur or self.sur_off and not pilote.actif
+                                        and not heures_creuses(t, t + MINUTE, p))
         self.voyage = self.t.date() if pilote.agenda.absent(t) else None
         self.seule: tuple[tuple[Creneau, ...], float] = borne_seule(
             self.etat, self.horizon, self._plafond(), p, self.libre)
@@ -110,12 +111,6 @@ class Ecran:
         """En observation : la borne seule n'atteindra pas la cible."""
         return self.observe and self.etat.branchee and self.du and self.seule[1] < self.plan.cible_pct - 0.5
 
-    @property
-    def incertain(self) -> bool:
-        """Jamais observé : une borne laissée sur « off » attend-elle les heures creuses ?"""
-        return self.observe and self.etat.branchee and self.sur_off and not self.en_charge and self.du \
-            and not self.perdu_seule and self.etat.borne == Borne.OK and self.lecteur.etat_borne != PLEINE
-
     # --- Bandeau --------------------------------------------------------------------
 
     def couleur(self) -> str:
@@ -124,7 +119,7 @@ class Ecran:
         if self.observe and self.etat.branchee and self.d.couleur == Couleur.ROUGE and not self.du \
                 and self.etat.borne == Borne.OK:
             return VERT
-        return ORANGE if self.incertain and self.d.couleur == Couleur.VERT else str(self.d.couleur)
+        return str(self.d.couleur)
 
     def _ligne(self) -> tuple[str, str]:
         d, plan, borne = self.d, self.plan, self.lecteur.etat_borne
@@ -160,7 +155,8 @@ class Ecran:
             return "Charge lancée à la main", "je n'y touche pas"
         if self.en_charge:
             creuses = bool(heures_creuses(self.t, self.t + MINUTE, self.p))
-            return ("La borne charge" if creuses else "La borne charge au soleil"), f"depuis {self.heure(depuis)}"
+            ou = "" if creuses else " au soleil" if self.pilote._soleil else " en heures pleines"
+            return f"La borne charge{ou}", f"depuis {self.heure(depuis)}"
         if plan.prise_de_main and plan.conduite in (Conduite.PRENDRE_LA_MAIN, Conduite.RESERVE):
             return "Pilotage actif", f"je prendrai la main à {self.heure(plan.prise_de_main)}"
         if borne == PLEINE or not plan.creneaux:
@@ -188,8 +184,6 @@ class Ecran:
             return f"Prête pour {dep}, si la charge {suite}"
         if self.perdu_seule:
             return f"Il manquera ≈ {self.manque(self.seule[1])} km {dep.replace('demain ', 'demain à ') if 'demain' in dep else 'à ' + dep}"
-        if self.incertain and v != Verdict.IMPOSSIBLE:
-            return f"Prête pour {dep}, si la borne démarre"
         if self.lecteur.etat_borne == PAUSE and self.du:
             return f"Prête pour {dep}, si la charge reprend"
         if v == Verdict.PLAFOND:
@@ -431,7 +425,7 @@ class Ecran:
                 fait += f", prochain à {self.heure(d.prochain_essai)}" if d.prochain_essai else ""
             elif self.etat.borne == Borne.ALERTE or self.etat.borne == Borne.ILLISIBLE:
                 fait = "je surveille, et je reprends dès que la borne répond"
-                if d.vue.motif == "la voiture refuse la charge":
+                if d.vue.motif in ("la voiture refuse la charge", TROP):
                     fait = "je surveille : aucun ordre à la borne n'y changerait rien"
             if self.plafond_bas and not self.observe:
                 fait = f"je redemande {pourcent(plan.plafond_voulu)} à la voiture, sans confirmation pour l'instant"
@@ -471,9 +465,6 @@ class Ecran:
         elif plan.plafond_voulu > self.p.plafond_normal_pct and self.trajet:
             r.append([f"Plafond de la voiture : {pourcent(plan.plafond_voulu)} cette nuit,",
                       f"puis {pourcent(self.p.plafond_normal_pct)} quand vous la rebrancherez."])
-        if self.observe and self.sur_off and not self.en_charge and creneaux:
-            r.append(["Charge solaire à l'arrêt :", "je n'ai pas encore vu si la borne attend 23 h ou démarre aussitôt. "
-                      "Vérifiez qu'elle a démarré."])
         if self.observe and not r:
             r.append(["", "La borne suffit seule : je ne prendrais pas la main." if creneaux else "Rien à charger."])
         return r
@@ -585,7 +576,7 @@ def diagnostic(pilote: Pilote, d: Decision, t: datetime, p: Parametres, valeurs:
                  Conduite.PRENDRE_LA_MAIN: f"prendre la main à {h(plan.prise_de_main)}"}
     noms = {"etat_borne": "État de la borne", "charge_solaire": "Charge solaire", "pause_reprise": "Pause et reprise",
             "puissance": "Puissance", "energie": "Énergie de la session", "courant_max": "Courant maximal",
-            "verrou": "Verrou", "batterie": "Batterie", "kilometrage": "Kilométrage", "branchement": "Branchement",
+            "verrou": "Verrou", "reprendre_programmation": "Reprise de la programmation", "batterie": "Batterie", "kilometrage": "Kilométrage", "branchement": "Branchement",
             "etat_charge": "Charge vue par la voiture", "plafond": "Plafond de la voiture"}
     unites = {"puissance": " kW", "energie": " kWh", "courant_max": " A", "batterie": " %", "kilometrage": " km",
               "plafond": " %"}

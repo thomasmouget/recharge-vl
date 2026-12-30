@@ -1,7 +1,7 @@
 name: Recharge VL
-version: "0.0.12"
+version: "0.1.0"
 slug: recharge_vl
-description: Prépare la charge de la voiture pour le prochain départ (mode observation, aucun ordre envoyé)
+description: Prépare la charge de la voiture pour le prochain départ
 arch:
   - amd64
   - aarch64
@@ -16,7 +16,8 @@ panel_icon: mdi:ev-station
 panel_title: Recharge voiture
 # Visible aussi pour les membres du foyer qui ne sont pas administrateurs.
 panel_admin: false
-# Accès à l'API de Home Assistant : lecture, et notification au téléphone choisi. Aucun ordre.
+# Accès à l'API de Home Assistant : lecture, notification au téléphone choisi et, une fois le pilotage
+# activé à l'écran, les seuls ordres listés dans app/ha.py.
 homeassistant_api: true
 # Tout est facultatif : sans rien toucher, les entités sont trouvées seules et les valeurs de départ servent.
 options:
@@ -31,6 +32,7 @@ schema:
     energie: match(^sensor\.[a-z0-9_]+$)?
     courant_max: match(^number\.[a-z0-9_]+$)?
     verrou: match(^lock\.[a-z0-9_]+$)?
+    reprendre_programmation: match(^button\.[a-z0-9_]+$)?
     batterie: match(^sensor\.[a-z0-9_]+$)?
     kilometrage: match(^sensor\.[a-z0-9_]+$)?
     branchement: match(^sensor\.[a-z0-9_]+$)?

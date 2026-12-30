@@ -1,7 +1,7 @@
-"""Recharge VL 0.0.12 : mode observation.
+"""Recharge VL : lit la borne et la voiture dans Home Assistant, calcule, montre, et pilote.
 
-Lit la borne et la voiture dans Home Assistant, calcule, montre. Aucun ordre ne peut partir :
-`ha.py` ne sait que lire et prévenir un téléphone, et `aucun_ordre` refuse tout le reste.
+Livrée en observation. Les ordres ne partent que si le pilotage a été activé à l'écran ; ce choix est
+enregistré et survit à un redémarrage. `ha.py` n'accepte que les ordres de sa liste.
 """
 
 from __future__ import annotations
@@ -19,15 +19,11 @@ from ha import HomeAssistant
 from parametres import Parametres
 from web import serveur_web
 
-VERSION = "0.0.12"
+VERSION = "0.1.0"
 PORT = 8099
 DONNEES = Path("/data")
 CADENCE_S = 30
 HISTORIQUE = timedelta(days=10)
-
-
-def aucun_ordre(reglage: str, _valeur: str | float | None) -> None:
-    raise PermissionError(f"mode observation : {reglage} refusé")
 
 
 def reglages(fichier: Path) -> tuple[Parametres, dict[str, str], str, bool]:
@@ -50,16 +46,21 @@ def reglages(fichier: Path) -> tuple[Parametres, dict[str, str], str, bool]:
 def preparer(ha: HomeAssistant, dossier: Path) -> Application:
     p, ha.choisies, souci, habituel = reglages(dossier / "options.json")
     adresse = ha.adresse()
-    app = Application(p, ha.lire, aucun_ordre, dossier / "donnees.json", actif=False,
+    ha.plafonds = (p.plafond_normal_pct, p.plafond_long_trajet_pct)
+    app = Application(p, ha.lire, ha.ordonner, dossier / "donnees.json", manquantes=ha.manquantes_pour_ordonner,
                       prevenir=lambda tel, titre, texte: ha.prevenir(tel, titre, texte, adresse),
                       telephones=lambda: ha.telephones, erreur=lambda: ha.erreur,
                       horloge=lambda: datetime.now(timezone.utc), habituel_regle=habituel,
-                       distance=Distances(ha.maison, VERSION).estimer)
-    app.journal.append((datetime.now(timezone.utc), f"démarrage de la version {VERSION}, en observation"))
+                      distance=Distances(ha.maison, VERSION).estimer)
+    app.journal.append((datetime.now(timezone.utc), f"démarrage de la version {VERSION}, {etat(app)}"))
     if souci:
         app.journal.append((datetime.now(timezone.utc), souci))
         print(souci)
     return app
+
+
+def etat(app: Application) -> str:
+    return "pilotage actif" if app.pilote.actif else "en observation"
 
 
 def tourner(app: Application, ha: HomeAssistant, arret: threading.Event, cadence: float = CADENCE_S) -> None:
@@ -80,7 +81,7 @@ def main() -> None:
     ha = HomeAssistant(os.environ.get("SUPERVISOR_TOKEN", ""))
     app = preparer(ha, DONNEES)
     threading.Thread(target=tourner, args=(app, ha, threading.Event()), daemon=True).start()
-    print(f"Recharge VL {VERSION} démarrée en observation, aucun ordre envoyé.")
+    print(f"Recharge VL {VERSION} démarrée, {etat(app)}.")
     time.sleep(1)
     serveur_web(app, PORT).serve_forever()
 

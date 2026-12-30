@@ -18,7 +18,7 @@ import ecran
 from consommation import Estimation, Journee, Releve, estimer, journees
 from lecture import Lecture
 from parametres import Parametres
-from pilote import Decision, Pilote, Rappel
+from pilote import Decision, Pilote, Rappel, dire
 from plan import Borne, Verdict, calculer
 from trajets import Agenda, Type
 
@@ -32,13 +32,15 @@ BRANCHEE = {"plugged": True, "plugged_waiting_for_charge": True, "unplugged": Fa
 class Application:
     def __init__(self, p: Parametres, lire: Callable[[], dict[str, Lecture]],
                  envoyer: Callable[[str, str | float | None], None], fichier: Path | None = None,
-                 actif: bool = False, prevenir: Callable[[str, str, str], None] | None = None,
+                 actif: bool | None = None, prevenir: Callable[[str, str, str], None] | None = None,
                  telephones: Callable[[], dict[str, tuple[str, bool | None]]] = dict,
                  erreur: Callable[[], str] = str, horloge: Callable[[], datetime] | None = None,
                  secours: str = "/recharge-voiture", habituel_regle: bool = True,
-                 distance: Callable[[str], tuple[str, int]] | None = None):
+                 distance: Callable[[str], tuple[str, int]] | None = None,
+                 manquantes: Callable[[], list[str]] = list):
+        """`actif` à None : comme avant l'arrêt, et en observation la première fois."""
         self.p, self.lire, self.fichier, self.prevenir = p, lire, fichier, prevenir
-        self.distance = distance
+        self.distance, self.manquantes = distance, manquantes
         self.telephones, self.erreur, self.horloge = telephones, erreur, horloge
         self.telephone: str | None = None  # None : pas encore choisi ; vide : aucun
         self.a_prevenir: list[tuple[datetime, Rappel]] = []
@@ -76,7 +78,8 @@ class Application:
         self.pilote = Pilote(p, agenda, envoyer, journal=lambda t, x: self.journal.append((t, x)))
         if enregistre:
             self.pilote.reprendre(enregistre)
-        self.pilote.actif = actif
+        if actif is not None:
+            self.pilote.actif = actif
         self._ecrit = ""
         self._apprendre()
 
@@ -196,6 +199,8 @@ class Application:
                 raise ValueError("l'application ne calcule plus, redémarrez-la")
             if quoi == "habituel":
                 return self._voir_habituel()
+            if quoi == "pilotage":
+                return self._voir_pilotage()
             if quoi == "accueil":
                 page = ecran.accueil(self.pilote, self.decision, self.maintenant, self.p,
                                      not self.prevenir or bool(self.telephone))
@@ -242,6 +247,8 @@ class Application:
                 self.journal.append((self.maintenant, "trajet habituel réglé"))
             elif action == "telephone":
                 self._choisir(str(corps.get("telephone") or ""))
+            elif action == "piloter":
+                self._piloter(corps.get("actif"))
             elif action == "essai":
                 if not self.telephone:
                     raise ValueError("choisissez d'abord un téléphone")
@@ -251,6 +258,42 @@ class Application:
             self._calculer(self.maintenant, self.valeurs)
         self._envoyer_notifications(self.maintenant)
         return {"ok": True}
+
+    def _voir_pilotage(self) -> dict:
+        """Avant d'activer : ce qui manque, et les ordres qui partiraient aussitôt."""
+        manquantes = self.manquantes()
+        bloque = self.erreur() or (f"Introuvable dans Home Assistant : {', '.join(manquantes)}" if manquantes else "")
+        if not bloque and self.decision.vue.etat.borne == Borne.ILLISIBLE:
+            bloque = "La borne ne répond pas, attendez qu'elle soit lue"
+        a_savoir = []
+        if not self.habituel_regle:
+            a_savoir.append("Trajet habituel pas réglé : seuls les trajets que vous ajoutez comptent.")
+        if self.prevenir and not self.telephone:
+            a_savoir.append("Aucun téléphone choisi : vous ne serez pas prévenu d'une panne.")
+        return {"actif": self.pilote.actif, "bloque": bloque, "a_savoir": a_savoir,
+                "branchee": self.decision.vue.etat.branchee,
+                "aussitot": [] if self.pilote.actif or bloque else [dire(o)[0].upper() + dire(o)[1:] for o in self._essai()]}
+
+    def _essai(self) -> tuple:
+        """Les ordres du premier passage, calculés sur une copie : rien n'est envoyé."""
+        copie = Pilote(self.p, copy.deepcopy(self.agenda), lambda *_: None, programmation=self.pilote.programmation)
+        copie.reprendre(self.pilote.en_dict())
+        copie.lecteur = copy.deepcopy(self.pilote.lecteur)
+        copie._branchee = self.pilote._branchee
+        copie.piloter(True)
+        return copie.passer(self.maintenant, self.valeurs, lambda h: self.conso(h).kwh_par_km).ordres
+
+    def _piloter(self, actif) -> None:
+        if type(actif) is not bool:
+            raise ValueError("demande illisible")
+        if actif == self.pilote.actif:
+            return
+        if actif and (bloque := self._voir_pilotage()["bloque"]):
+            raise ValueError(bloque)
+        self.pilote.piloter(actif)
+        self._prevision = self._manque_depuis = None
+        self.journal.append((self.maintenant, "pilotage activé depuis l'écran" if actif else
+                             "pilotage arrêté depuis l'écran : plus aucun ordre, la borne garde ses réglages"))
 
     def _estimer(self, destination: str) -> dict:
         if not self.distance:

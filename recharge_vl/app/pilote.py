@@ -5,6 +5,8 @@ et envoie au plus un ordre à la borne et un à la voiture. Un ordre n'est réus
 relecture le montre. En mode observation, aucun ordre ne part.
 
 Le pilote ne met jamais la borne en pause : une pause vient donc toujours de quelqu'un d'autre.
+Sur « off », la borne suit quand même sa programmation (observé sur la vraie borne) : couper le
+pilotage en pleine prise de main ne laisse donc pas la voiture sans charge.
 """
 
 from __future__ import annotations
@@ -14,7 +16,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from enum import StrEnum
 
-from lecture import CHARGE, PAUSE, PLEINE, Lecteur, Lecture, Vue
+from lecture import CHARGE, DELESTAGE, PAUSE, PLEINE, TROP, Lecteur, Lecture, Vue
 from parametres import Parametres
 from plan import Borne, Conduite, Main, Plan, Trajet, Verdict, calculer, heures_creuses
 from trajets import Agenda
@@ -86,6 +88,7 @@ class Pilote:
     a_rendre: bool = False
     marche_forcee: bool = False  # « reprise » envoyée : elle passe avant la programmation
     geste_utilisateur: bool = False  # charge lancée à la main : ne pas la contrarier
+    plafond_utilisateur: bool = False  # plafond relevé à la main dans la voiture : le garder
     heure_passee: datetime | None = None  # départ dont l'heure est passée, voiture encore branchée
     alerte_envoyee: bool = False
     trajet: Trajet | None = None
@@ -95,6 +98,8 @@ class Pilote:
     def __post_init__(self) -> None:
         self.lecteur = Lecteur(self.p)
         self._solaire: str | None = None
+        self._soleil = False
+        self._plafond: float | None = None
         self._branchee = False
         self._aurait: Ordre | None = None
         self._note = ""
@@ -111,7 +116,12 @@ class Pilote:
 
     def piloter(self, actif: bool) -> None:
         """Active ou coupe le pilotage. Coupé, plus aucun ordre ne part, même pour rendre la main."""
+        if actif == self.actif:
+            return
         self.actif = actif
+        # Ce qui a été déduit dans l'autre mode ne vaut plus : tout est relu au passage suivant.
+        self.main, self.secours, self.a_rendre, self.marche_forcee = Main.AUCUNE, False, False, False
+        self._solaire = self._aurait = None
         self.relancer()
 
     # --- Un passage --------------------------------------------------------------
@@ -138,6 +148,7 @@ class Pilote:
             self.main = Main.PRINCIPALE if plan.conduite == Conduite.TENIR or self.secours else Main.RESERVE
         elif not charger and not self.a_rendre:
             self.main = Main.AUCUNE
+        self._voir_plafond(t, valeurs, vue)
         plafond = self._pour_plafond(t, vue, plan)
         if self._agir(t, self.voiture, plafond, False, self.p.essais_voiture_min):
             ordres.append(plafond)
@@ -162,7 +173,7 @@ class Pilote:
         if not branchee:
             self.a_rendre = self.a_rendre or self.main != Main.AUCUNE
             self.main, self.secours, self.geste_utilisateur, self.marche_forcee = Main.AUCUNE, False, False, False
-            self.heure_passee, self.alerte_envoyee = None, False
+            self.heure_passee, self.alerte_envoyee, self.plafond_utilisateur = None, False, False
         self.borne, self.voiture = Suivi(), Suivi()
         self.journal(t, "voiture branchée" if branchee else "voiture débranchée")
 
@@ -188,16 +199,31 @@ class Pilote:
 
     def _voir_solaire(self, t: datetime, valeurs: dict[str, Lecture], vue: Vue, plan: Plan) -> None:
         """Repère qui a mis la borne sur « off » : l'application, l'utilisateur, ou avant elle."""
-        lu = valeurs.get(SOLAIRE)
+        lu, puissance = valeurs.get(SOLAIRE), valeurs.get("puissance")
         if lu is None or lu.valeur is None:
             return
+        # À pleine puissance, c'est la programmation de la borne qui charge, pas le soleil.
+        self._soleil = lu.valeur != "off" and (puissance is None or (puissance.valeur or 0) < 0.8 * self.p.puissance_kw)
         avant, self._solaire = self._solaire, lu.valeur
         if self._solaire == "off" and self.main == Main.AUCUNE and not self.a_rendre and not self.geste_utilisateur:
-            if avant not in (None, "off") and vue.etat.branchee:
+            a_la_main = avant not in (None, "off") or (
+                self.lecteur.etat_borne == CHARGE and not self._en_heures_creuses(t))
+            if a_la_main and vue.etat.branchee:
                 self.geste_utilisateur = True
                 self.journal(t, "charge lancée à la main : je n'y touche pas jusqu'au débranchement")
             else:
                 self.a_rendre = True  # trouvée sur « off » : remettre le mode éco
+
+    def _voir_plafond(self, t: datetime, valeurs: dict[str, Lecture], vue: Vue) -> None:
+        """Un plafond relevé à la main, voiture branchée, est respecté jusqu'au débranchement."""
+        lu = valeurs.get(PLAFOND)
+        if lu is None or lu.valeur is None:
+            return
+        avant, self._plafond = self._plafond, lu.valeur
+        if avant is None or lu.valeur <= avant or not vue.etat.branchee or self.voiture.ordre == (PLAFOND, lu.valeur):
+            return
+        self.plafond_utilisateur = True
+        self.journal(t, f"plafond de la voiture relevé à {lu.valeur:.0f} % à la main : je le garde jusqu'au débranchement")
 
     # --- Que veut-on ? -------------------------------------------------------------
 
@@ -234,6 +260,8 @@ class Pilote:
             return (None if solaire == "off" or self.marche_forcee or seule else (SOLAIRE, "off")), False
         if etat == PLEINE:
             return None, False
+        if etat in DELESTAGE:
+            return None, True  # la maison consomme trop : la borne repart seule, aucun ordre n'y change rien
         if etat == PAUSE:
             return (INTERRUPTEUR, "on"), False
         bouton = valeurs.get(INTERRUPTEUR)
@@ -264,7 +292,8 @@ class Pilote:
         à l'heure du départ limiterait une recharge en route."""
         if self.heure_passee and t - self.heure_passee < timedelta(hours=12):
             return None  # sur le départ ; au-delà, la voiture n'est pas partie
-        if vue.etat.branchee and plan.plafond_a_changer:
+        releve = self.plafond_utilisateur and (self.lecteur.plafond or 0) >= plan.plafond_voulu
+        if vue.etat.branchee and plan.plafond_a_changer and not releve:
             return PLAFOND, plan.plafond_voulu
         return None
 
@@ -293,7 +322,7 @@ class Pilote:
         try:
             self.envoyer(*ordre)
         except Exception as erreur:  # noqa: BLE001 : toute erreur se traite pareil, on réessaiera
-            self.journal(t, f"{dire(ordre)}{numero} : refusé ({type(erreur).__name__})")
+            self.journal(t, f"{dire(ordre)}{numero} : refusé ({nommer(erreur)})")
             return True
         if ordre == (INTERRUPTEUR, "on"):
             self.marche_forcee = True
@@ -319,6 +348,8 @@ class Pilote:
             a_vous = "la borne ne répond plus : vérifiez dans l'app Wallbox qu'elle charge" if du else ""
         elif vue.motif == "la voiture refuse la charge":
             a_vous = "la voiture refuse la charge : regardez si une programmation est réglée dans la voiture"
+        elif vue.motif == TROP:
+            a_vous = f"{TROP} : arrêtez un gros appareil"
         elif vue.etat.borne == Borne.ALERTE and vue.motif != PAS_DEMARREE:
             a_vous = f"{vue.motif} : regardez la borne et l'app Wallbox"
         elif etat == PAUSE and not charger:
@@ -424,17 +455,27 @@ class Pilote:
         """À enregistrer à chaque passage, pour reprendre après un redémarrage."""
         return {"actif": self.actif, "main": str(self.main), "secours": self.secours, "a_rendre": self.a_rendre,
                 "marche_forcee": self.marche_forcee, "geste_utilisateur": self.geste_utilisateur,
-                "alerte_envoyee": self.alerte_envoyee,
+                "alerte_envoyee": self.alerte_envoyee, "plafond_utilisateur": self.plafond_utilisateur,
+                "plafond": self._plafond, "lecture": self.lecteur.en_dict(),
                 "heure_passee": self.heure_passee and self.heure_passee.isoformat()}
 
     def reprendre(self, valeurs: dict) -> None:
         self.actif = bool(valeurs["actif"])
         self.main = Main(valeurs["main"])
-        for nom in ("secours", "a_rendre", "marche_forcee", "geste_utilisateur", "alerte_envoyee"):
+        for nom in ("secours", "a_rendre", "marche_forcee", "geste_utilisateur", "alerte_envoyee",
+                    "plafond_utilisateur"):
             setattr(self, nom, bool(valeurs.get(nom)))
+        self._plafond = valeurs.get("plafond")
+        self.lecteur.reprendre(valeurs.get("lecture") or {})
         passee = valeurs.get("heure_passee")
         self.heure_passee = datetime.fromisoformat(passee) if passee else None
-        self._branchee = self.alerte_envoyee or self.main != Main.AUCUNE or self.geste_utilisateur or self.secours or bool(passee)
+        self._branchee = self.alerte_envoyee or self.main != Main.AUCUNE or self.geste_utilisateur or self.secours \
+            or bool(passee) or self.lecteur.branchee
+
+
+def nommer(erreur: Exception) -> str:
+    """Le genre d'erreur et son numéro, jamais son texte : il peut contenir une adresse."""
+    return f"{type(erreur).__name__} {getattr(erreur, 'code', '')}".strip()
 
 
 def heure(t: datetime, p: Parametres) -> str:

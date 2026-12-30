@@ -201,9 +201,9 @@ class Actions(unittest.TestCase):
         d.jusqu_a(d.t + timedelta(minutes=30))
         self.assertEqual([n[1] for n in d.notifications], ["Votre trajet habituel demain ?"])
 
-    def test_borne_sur_off_sans_certitude(self):
+    def test_borne_sur_off_en_observation(self):
         e = Demo(SITUATIONS["obs_off"]).app.voir("accueil", {})
-        self.assertEqual((e["bandeau"]["couleur"], e["bandeau"]["titre"]), ("orange", "Prête pour demain 7 h, si la borne démarre"))
+        self.assertEqual((e["bandeau"]["couleur"], e["bandeau"]["titre"]), ("vert", "Prête à temps pour demain 7 h"))
         self.assertEqual(len(e["telephones"]), 1)
 
     def test_prevision_comparee_au_reel(self):
@@ -226,10 +226,11 @@ class Memoire(unittest.TestCase):
             b = type(a)(a.p, a.lire, lambda *_: None, fichier)
             self.assertEqual(b.agenda.en_dict(), a.agenda.en_dict())
             self.assertEqual(b.journal, a.journal)
-            self.assertFalse(b.pilote.actif)  # le pilotage ne revient jamais tout seul
+            self.assertTrue(b.pilote.actif)  # une coupure de courant n'arrête pas le pilotage
             fichier.write_text("{", encoding="utf-8")
             c = type(a)(a.p, a.lire, lambda *_: None, fichier)
             self.assertEqual(c.agenda.prevus, {})
+            self.assertFalse(c.pilote.actif)  # choix perdu : retour en observation
             self.assertTrue(fichier.with_suffix(".abime").exists())
 
 

@@ -11,7 +11,7 @@ ETATS = {  # noms inventés, fins de noms réelles
                 f"switch.{B}pause_reprise": "off", f"sensor.{B}puissance_de_charge": "0", f"sensor.{B}energie_ajoutee": "0",
                 f"sensor.{B}energie_verte_ajoutee": "3", f"sensor.{B}energie_reseau_ajoutee": "4",
                 f"number.{B}courant_de_charge_maximal": "32", f"sensor.{B}courant_de_charge_maximal": "31",
-                f"lock.{B}verrou": "unlocked", f"sensor.{B}etat_de_charge": "unknown"},
+                f"lock.{B}verrou": "unlocked", f"button.{B}reprendre_la_programmation": "unknown", f"sensor.{B}etat_de_charge": "unknown"},
     "renault": {f"sensor.{V}autonomie_de_la_batterie": "119", f"sensor.{V}temperature_de_la_batterie": "unknown",
                 f"sensor.{V}batterie": "45", f"sensor.{V}kilometrage": "10000", f"sensor.{V}etat_du_branchement": "plugged",
                 f"sensor.{V}etat_de_charge": "waiting_for_current_charge", f"number.{V}niveau_de_charge_cible": "85"},
@@ -45,7 +45,19 @@ class FauxHA(BaseHTTPRequestHandler):
             return self.repondre(200, [48.123456, 2.654321])
         if self.path == "/core/api/template":
             return self.repondre(200, [[g, e, etat, time.time() - 20, f"Nom de {e}"] for g, x in self.etats.items() for e, etat in x.items()])
+        if self.path.startswith("/core/api/services/") and "/notify/" not in self.path:
+            self.obeir(self.path.removeprefix("/core/api/services/"), corps)
         return self.repondre(200, [])
+
+    def obeir(self, service, corps):
+        """Une borne docile, relue aussitôt."""
+        borne, voiture = self.etats["wallbox"], self.etats["renault"]
+        if service == "select/select_option":
+            borne[corps["entity_id"]] = corps["option"]
+        elif service == "switch/turn_on":
+            borne[corps["entity_id"]], borne[f"sensor.{B}description_de_l_etat"] = "on", "Charging"
+        elif service == "number/set_value":
+            voiture[corps["entity_id"]] = str(corps["value"])
 
     def repondre(self, code, valeur):
         corps = json.dumps(valeur).encode()
@@ -56,6 +68,13 @@ class FauxHA(BaseHTTPRequestHandler):
 
     def log_message(self, *_):
         pass
+
+
+def ordres(recues: list) -> list:
+    """Les ordres reçus : (service, entité, valeur)."""
+    return [(r[1].removeprefix("/core/api/services/"), r[2]["entity_id"],
+             r[2].get("option", r[2].get("value"))) for r in recues
+            if r[1].startswith("/core/api/services/") and "/notify/" not in r[1]]
 
 
 def interdites(recues: list) -> list:

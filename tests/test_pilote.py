@@ -4,7 +4,7 @@ import json
 import sys
 import unittest
 from dataclasses import replace
-from datetime import timedelta
+from datetime import time, timedelta
 from pathlib import Path
 
 RACINE = Path(__file__).resolve().parent.parent
@@ -125,6 +125,33 @@ class Pannes(unittest.TestCase):
         self.assertAlmostEqual(r.final, 85, delta=0.1)
 
 
+class BorneReelle(unittest.TestCase):
+    """Ce qui n'est pas certain sur la vraie borne ne doit pas compter."""
+
+    def test_off_qui_ne_lance_pas_la_charge_a_lui_seul(self):
+        for cle in ("seuil", "long", "off", "pause"):
+            n = NUITS[cle]
+            r = piloter(replace(n, maison={**n.maison, "off_lance_la_charge": False}))
+            with self.subTest(cle):
+                self.assertGreaterEqual(r.final, R[cle].final - 0.6)
+                self.assertNotIn(("pause_reprise", "off"), ordres(r))
+                self.assertLess(len(r.maison.ordres), 13)
+
+    def test_maison_qui_consomme_trop(self):
+        m = Maison(h(14, 23), 40, branchee=True)
+        p = Pilote(P, Agenda(P), m.ordonner, True)
+        alertes = []
+        while m.maintenant < h(14, 23, 40):
+            m.avancer(m.maintenant + timedelta(minutes=1))
+            valeurs = m.lire()
+            valeurs["etat_borne"] = replace(valeurs["etat_borne"], valeur="Waiting in queue by Power Boost")
+            d = p.passer(m.maintenant, valeurs, lambda _: HAB)
+            if d.alerte:
+                alertes.append(d.alerte.texte)
+        self.assertEqual(m.ordres, [])
+        self.assertEqual(alertes, ["La maison consomme trop, la borne attend : arrêtez un gros appareil."])
+
+
 class Redemarrage(unittest.TestCase):
     def test_pendant_que_l_application_tient_la_charge(self):
         n = replace(NUITS["seuil"], pannes=[(Panne.HA_ARRETE, h(14, 20), h(14, 20, 30))])
@@ -168,6 +195,52 @@ class Utilisateur(unittest.TestCase):
         r = piloter(n)
         self.assertEqual(ordres(r), [("charge_solaire", "off")])  # le sien, et aucun de l'application
         self.assertEqual(r.maison.solaire, "off")
+
+    def test_plafond_releve_a_la_main_garde_jusqu_au_debranchement(self):
+        m = Maison(SOIR, 60, branchee=True)
+        notes = []
+        p = Pilote(P, Agenda(P), m.ordonner, True, journal=lambda t, x: notes.append(x))
+
+        def passer(minutes):
+            for _ in range(minutes):
+                m.avancer(m.maintenant + timedelta(minutes=1))
+                p.passer(m.maintenant, m.lire(), lambda _: HAB)
+        passer(10)
+        m.plafond = 100.0
+        passer(60)
+        self.assertEqual((m.plafond, m.ordres), (100.0, []))
+        self.assertEqual(len([x for x in notes if "à la main : je le garde" in x]), 1)
+        q = Pilote(P, Agenda(P), m.ordonner, journal=lambda *_: None)  # et après un redémarrage
+        q.reprendre(json.loads(json.dumps(p.en_dict())))
+        q.passer(m.maintenant, m.lire(), lambda _: HAB)
+        self.assertEqual(m.ordres, [])
+        m.debrancher()
+        passer(5)
+        m.brancher()
+        passer(15)
+        self.assertEqual([o[1:3] for o in m.ordres], [("plafond", "85.0")])
+
+    def test_borne_qui_charge_apres_7h_laissee_seule(self):
+        """La programmation réglée dans la borne peut durer plus longtemps que les heures creuses."""
+        m = Maison(h(15, 4), 40, branchee=True, p=replace(P, hc_fin=time(9)))
+        a = Agenda(P)
+        a.planifier(h(15, 0).date(), Type.AUCUN)
+        p = Pilote(P, a, m.ordonner, True)
+        while m.maintenant < h(15, 9, 30):
+            m.avancer(m.maintenant + timedelta(minutes=1))
+            p.passer(m.maintenant, m.lire(), lambda _: HAB)
+        self.assertEqual(m.ordres, [])
+        self.assertEqual(m.etat, "Waiting in queue by Eco-Smart")
+
+    def test_activee_pendant_une_charge_lancee_a_la_main(self):
+        m = Maison(h(14, 15), 45, branchee=True, solaire="off")
+        m.manuel = "charge"
+        m.avancer(h(14, 15, 5))
+        p = Pilote(P, Agenda(P), m.ordonner)
+        p.passer(m.maintenant, m.lire(), lambda _: HAB)
+        p.piloter(True)
+        d = p.passer(m.maintenant, m.lire(), lambda _: HAB)
+        self.assertEqual((d.ordres, d.vue.etat.en_charge, p.geste_utilisateur), ((), True, True))
 
     def test_depart_en_retard_la_charge_continue(self):
         n = replace(NUITS["habituelle"], niveau=5, debut=h(14, 23, 30))

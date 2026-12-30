@@ -1,16 +1,19 @@
-"""Lecture de Home Assistant. Aucun moyen d'envoyer un ordre à la borne ou à la voiture.
+"""Tout ce que l'application demande à Home Assistant.
 
 Tous les appels sont écrits ici :
 - le rendu de deux modèles fixes : la position de la maison, et les états (l'API directe donne une heure de lecture périmée
   quand la valeur ne change pas, voir home-assistant/core#181392) ;
 - l'historique, une fois, pour apprendre la consommation ;
-- une notification vers un téléphone.
+- une notification vers un téléphone ;
+- les ordres de la liste ORDRES, et aucun autre. Ni le courant maximal, ni le verrou, ni une mise en
+  pause n'y figurent : ils ne peuvent pas être envoyés.
 """
 
 from __future__ import annotations
 
 import json
 import re
+import time
 import urllib.request
 from datetime import datetime, timezone
 from urllib.parse import quote, urlencode
@@ -20,6 +23,7 @@ from lecture import Lecture
 
 RACINE = "http://supervisor"
 DELAI_S = 10
+ORDRES_PAR_HEURE = 20  # dernier rempart contre un emballement ; une nuit normale en compte moins de 10
 MODELE = """{%- set ns = namespace(l=[]) -%}
 {%- for groupe in ['wallbox', 'renault', 'mobile_app'] -%}
 {%- for e in integration_entities(groupe) if states[e] and (groupe != 'mobile_app' or e.startswith('device_tracker.')) -%}
@@ -36,12 +40,21 @@ ENTITES = {
     "energie": ("wallbox", "sensor", "energie_ajoutee"),
     "courant_max": ("wallbox", "number", "courant_de_charge_maximal"),
     "verrou": ("wallbox", "lock", "verrou"),
+    "reprendre_programmation": ("wallbox", "button", "reprendre_la_programmation"),
     "batterie": ("renault", "sensor", "batterie"),
     "kilometrage": ("renault", "sensor", "kilometrage"),
     "branchement": ("renault", "sensor", "etat_du_branchement"),
     "etat_charge": ("renault", "sensor", "etat_de_charge"),
     "plafond": ("renault", "number", "niveau_de_charge_cible"),
 }
+# (réglage, valeur) : (service, données). Le plafond est à part : ses deux valeurs viennent des réglages.
+ORDRES = {
+    ("charge_solaire", "off"): ("select/select_option", {"option": "off"}),
+    ("charge_solaire", "eco_mode"): ("select/select_option", {"option": "eco_mode"}),
+    ("pause_reprise", "on"): ("switch/turn_on", {}),
+    ("reprendre_programmation", None): ("button/press", {}),
+}
+POUR_ORDONNER = ("charge_solaire", "pause_reprise", "reprendre_programmation", "plafond")
 NECESSAIRES = ("etat_borne", "charge_solaire", "energie", "batterie", "plafond")
 NOMBRES = {"puissance", "energie", "courant_max", "batterie", "kilometrage", "plafond"}
 ABSENT = {"unavailable", "unknown", "", "None"}
@@ -55,6 +68,8 @@ class HomeAssistant:
         self.erreur = "Home Assistant n'a pas encore répondu"
         self.trouvees: dict[str, str] = {}
         self.telephones: dict[str, tuple[str, bool | None]] = {}  # nom technique : (nom affiché, à la maison)
+        self.plafonds: tuple[float, ...] = ()  # valeurs permises pour la voiture ; vide : aucune
+        self._envoyes: list[float] = []
 
     def _appeler(self, chemin: str, corps: dict | None = None):
         requete = urllib.request.Request(
@@ -132,6 +147,28 @@ class HomeAssistant:
             donnees |= {"clickAction": adresse, "url": adresse}
         self._appeler(f"/core/api/services/notify/mobile_app_{telephone}",
                       {"title": titre, "message": texte, "data": donnees})
+
+
+    def manquantes_pour_ordonner(self) -> list[str]:
+        return [ENTITES[c][2].replace("_", " ") for c in POUR_ORDONNER if c not in self.trouvees]
+
+    def ordonner(self, reglage: str, valeur: str | float | None) -> None:
+        """Envoie un ordre de la liste. Lève une exception sinon, ou si Home Assistant le refuse."""
+        if reglage == "plafond" and valeur in self.plafonds:
+            service, donnees = "number/set_value", {"value": valeur}
+        elif (reglage, valeur) in ORDRES:
+            service, donnees = ORDRES[reglage, valeur]
+        else:
+            raise PermissionError("ordre interdit")
+        entite = self.trouvees[reglage]
+        if entite.partition(".")[0] != service.partition("/")[0]:
+            raise PermissionError("entité inattendue")
+        maintenant = time.monotonic()
+        self._envoyes = [x for x in self._envoyes if maintenant - x < 3600]
+        if len(self._envoyes) >= ORDRES_PAR_HEURE:
+            raise PermissionError("trop d'ordres en une heure")
+        self._envoyes.append(maintenant)
+        self._appeler(f"/core/api/services/{service}", {"entity_id": entite, **donnees})
 
 
 def releve(instant: datetime, kilometrage=None, batterie=None, branchement=None) -> Releve | None:
